@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Page, inputBase, inputNormal, inputError, FieldError, FormInput, FormTextarea, PrimaryBtn, SimpleModal, Toggle, resolveCategoryIcon, CATEGORY_ICON_OPTIONS } from "./shared";
 import { AppContext } from "./useAppStore";
-import { dashboardApi, adminDemandesApi, artisansApi, categoriesApi, servicesApi, adminPrestationsApi, blogApi, adminAvisApi, adminSupportApi, usersApi, DashboardAdmin, Demande, Proposition, DevisItem, Mission, PublicArtisan, PublicArtisanProfil, ArtisanCertification, ArtisanRealisation, Category, Prestation, TypeTarification, Parcours, BlogPost, PublicReview, AdminAvis, SupportTicket, ApiError } from "./api";
+import { dashboardApi, adminDemandesApi, artisansApi, adminArtisansApi, categoriesApi, servicesApi, adminPrestationsApi, blogApi, adminAvisApi, adminSupportApi, usersApi, adminApi, adminRolesApi, adminParametresApi, adminJournalApi, AdminRole, JournalEntry, DashboardAdmin, Demande, Proposition, DevisItem, Mission, PublicArtisan, PublicArtisanProfil, ArtisanCertification, ArtisanRealisation, Category, Prestation, TypeTarification, Parcours, BlogPost, PublicReview, AdminAvis, SupportTicket, ApiError } from "./api";
 import { LoadingState, EmptyState, ErrorState, ApiWarning, StatusBadge, relativeTime, useFetch } from "./ui-components";
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -52,23 +52,6 @@ const A_DELIVERIES = [
 const A_SUBSCRIPTIONS_DATA = [
   { plan: "Free", price: 0, clients: 3840, perks: ["Accès catalogue", "3 demandes/mois", "Messagerie basique"] },
   { plan: "Premium", price: 4990, clients: 980, perks: ["Demandes illimitées", "Accès direct artisans vérifiés", "Suivi temps réel", "Vidéo-call artisan", "Support prioritaire"] },
-];
-const A_ACTIVITY_LOG = [
-  { id: 1, user: "Admin Marie", action: "Artisan 'Ola Gbessi' validé", type: "validation", date: "5 juil. 2025 · 10:22", ip: "197.210.x.x" },
-  { id: 2, user: "Admin Marie", action: "Avis signalé ID#2 masqué", type: "moderation", date: "5 juil. 2025 · 09:45", ip: "197.210.x.x" },
-  { id: 3, user: "System", action: "Paiement TXN-002 confirmé (54 000 FCFA)", type: "payment", date: "4 juil. 2025 · 18:33", ip: "–" },
-  { id: 4, user: "Admin Kofi", action: "Paramètres notification mis à jour", type: "settings", date: "4 juil. 2025 · 16:10", ip: "197.210.x.x" },
-  { id: 5, user: "System", action: "Sauvegarde automatique effectuée", type: "system", date: "4 juil. 2025 · 03:00", ip: "–" },
-  { id: 6, user: "Admin Marie", action: "Compte utilisateur ID#3 suspendu", type: "suspension", date: "3 juil. 2025 · 14:22", ip: "197.210.x.x" },
-  { id: 7, user: "Admin Kofi", action: "Nouvel article blog publié", type: "content", date: "2 juil. 2025 · 11:00", ip: "197.210.x.x" },
-];
-const A_ROLES_DATA = [
-  { role: "Super Administrateur", count: 2, perms: ["Accès total", "Gestion rôles", "Suppression comptes", "Paramètres système", "Export données", "Journal activité"] },
-  { role: "Administrateur", count: 3, perms: ["Dashboard", "Gestion artisans", "Gestion clients", "Validation profils", "Support", "Blog"] },
-  { role: "Manager", count: 2, perms: ["Dashboard lecture", "Artisans", "Demandes", "Rapports"] },
-  { role: "Support", count: 4, perms: ["Tickets support", "Chat utilisateurs", "Consultation profils", "Notes internes"] },
-  { role: "Finance", count: 1, perms: ["Paiements", "Remboursements", "Export CSV", "Commissions", "Séquestre"] },
-  { role: "Modérateur", count: 2, perms: ["Avis & signalements", "Blog", "Contenu utilisateurs"] },
 ];
 const A_EQ_STATUS: Record<string, [string, string]> = {
   livre: ["Livré", "bg-[#b6f022]/20 text-[#386f21]"],
@@ -467,17 +450,84 @@ function AdminDashPage({ setPage }: { setPage: (p: AdminPage) => void }) {
 
 // 2. UTILISATEURS
 function AdminUsersPage() {
+  const [userId, setUserId] = useState("");
+  const [statut, setStatut] = useState<"actif" | "suspendu" | "supprime">("suspendu");
+  const [saving, setSaving] = useState(false);
+  const [lastResult, setLastResult] = useState<{ id: string; statut: string } | null>(null);
+
+  const apply = async () => {
+    if (!userId.trim()) return;
+    setSaving(true);
+    try {
+      await adminApi.updateUserStatus(userId.trim(), statut);
+      toast.success("Statut du compte mis à jour");
+      setLastResult({ id: userId.trim(), statut });
+      setUserId("");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur — vérifiez l'ID utilisateur");
+    } finally { setSaving(false); }
+  };
+
   return (
-    <div className="max-w-6xl mx-auto space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="font-display font-black text-xl text-[#242421]">Utilisateurs</h1>
+    <div className="max-w-2xl mx-auto space-y-4">
+      <h1 className="font-display font-black text-xl text-[#242421]">Utilisateurs</h1>
+
+      <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl p-3">
+        Le backend n'expose pas encore de liste des utilisateurs — seule l'action de changement de statut (<code>PUT /admin/users/{"{user}"}/statut</code>) est disponible. Récupérez l'ID utilisateur depuis le journal d'activité, un ticket support, ou une conversation.
       </div>
-      <div className="bg-white rounded-xl p-10 shadow-sm border border-[#242421]/5 text-center">
-        <Users className="w-8 h-8 text-[#5a5a57] mx-auto mb-3" />
-        <p className="font-semibold text-[#242421] mb-1">Fonctionnalité bientôt disponible</p>
-        <p className="text-sm text-[#5a5a57] max-w-md mx-auto">La liste des utilisateurs et la gestion des rôles ne sont pas encore prises en charge par l'API.</p>
+
+      <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
+        <h2 className="font-bold text-[#242421] text-sm">Changer le statut d'un compte</h2>
+        <FormInput label="ID utilisateur" value={userId} onChange={(e) => setUserId(e.target.value)} placeholder="ex : 3f9a2e1c-..." />
+        <div>
+          <label className="text-xs font-semibold text-[#242421] mb-1.5 block">Nouveau statut</label>
+          <div className="flex gap-2">
+            {([["actif", "Réactiver"], ["suspendu", "Suspendre"], ["supprime", "Supprimer (soft delete)"]] as const).map(([val, label]) => (
+              <button key={val} onClick={() => setStatut(val)}
+                className={`flex-1 text-xs font-semibold py-2 rounded-lg border transition-all ${statut === val ? "bg-[#242421] text-[#b6f022] border-[#242421]" : "border-[#242421]/15 text-[#5a5a57] hover:bg-[#e9eae5]"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <button
+          onClick={apply}
+          disabled={!userId.trim() || saving}
+          className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-6 py-2.5 rounded-xl text-sm transition-all disabled:opacity-50 flex items-center gap-2">
+          {saving && <Loader2 className="w-4 h-4 animate-spin" />}Appliquer
+        </button>
+        {statut === "supprime" && <p className="text-xs text-red-600">⚠️ La suppression est un soft delete irréversible depuis cette interface — aucun utilisateur ne peut se supprimer lui-même.</p>}
       </div>
+
+      {lastResult && (
+        <div className="bg-[#b6f022]/10 border border-[#b6f022]/30 rounded-xl p-3.5 text-xs text-[#386f21] flex items-center gap-2">
+          <CheckCircle className="w-4 h-4 shrink-0" />
+          Compte <span className="font-mono">{lastResult.id}</span> passé au statut <span className="font-bold">{lastResult.statut}</span>.
+        </div>
+      )}
     </div>
+  );
+}
+
+// Motif obligatoire côté backend en cas de rejet — renvoyé à l'artisan.
+function RejectArtisanModal({ onClose, onConfirm }: { onClose: () => void; onConfirm: (motif: string) => void }) {
+  const [motif, setMotif] = useState("");
+  return (
+    <SimpleModal title="Rejeter cet artisan" onClose={onClose}>
+      <div className="px-6 pb-6 pt-2 space-y-4">
+        <p className="text-sm text-[#5a5a57]">Le motif sera envoyé à l'artisan. Il est obligatoire.</p>
+        <FormTextarea label="Motif du rejet" value={motif} onChange={(e) => setMotif(e.target.value)} placeholder="Ex : documents illisibles, catégorie non couverte..." rows={4} />
+        <div className="flex gap-2 pt-2">
+          <button onClick={onClose} className="flex-1 border border-[#242421]/15 text-[#242421] font-medium py-2.5 rounded-xl text-sm px-4">Annuler</button>
+          <button
+            onClick={() => motif.trim() && onConfirm(motif.trim())}
+            disabled={!motif.trim()}
+            className="flex-1 bg-red-500 hover:bg-red-600 text-white font-bold py-2.5 rounded-xl text-sm disabled:opacity-50">
+            Confirmer le rejet
+          </button>
+        </div>
+      </div>
+    </SimpleModal>
   );
 }
 
@@ -490,6 +540,8 @@ function ArtisanDetailModal({ artisan, onClose, onStatusChange }: { artisan: Pub
   const { data: revRes, loading: revLoading } = useFetch(() => artisansApi.getReviews(artisan.id), [artisan.id]);
   const reviews: PublicReview[] = revRes?.data ?? [];
   const [detailTab, setDetailTab] = useState<"info" | "certif" | "catalogue" | "avis">("info");
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [showRejectModal, setShowRejectModal] = useState(false);
 
   const deleteCatalogueItem = async (id: string) => {
     try {
@@ -507,6 +559,31 @@ function ArtisanDetailModal({ artisan, onClose, onStatusChange }: { artisan: Pub
       profileRefetch();
       onStatusChange();
     } catch { toast.error("Impossible de supprimer"); }
+  };
+
+  const approve = async () => {
+    setStatusSaving(true);
+    try {
+      await adminArtisansApi.updateStatus(artisan.id, "verifie");
+      toast.success("Artisan approuvé !");
+      profileRefetch();
+      onStatusChange();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur lors de l'approbation");
+    } finally { setStatusSaving(false); }
+  };
+
+  const reject = async (motif: string) => {
+    setStatusSaving(true);
+    setShowRejectModal(false);
+    try {
+      await adminArtisansApi.updateStatus(artisan.id, "rejete", motif);
+      toast.success("Artisan rejeté — le motif lui a été communiqué");
+      profileRefetch();
+      onStatusChange();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur lors du rejet");
+    } finally { setStatusSaving(false); }
   };
 
   const TABS = [{ id: "info", label: "Profil" }, { id: "certif", label: `Certifications (${certs.length})` }, { id: "catalogue", label: `Portfolio (${catalogue.length})` }, { id: "avis", label: `Avis (${reviews.length})` }];
@@ -546,8 +623,21 @@ function ArtisanDetailModal({ artisan, onClose, onStatusChange }: { artisan: Pub
                     {(artisan.categories ?? []).map((c) => <span key={c.id} className="text-xs bg-[#386e69]/10 text-[#386e69] font-semibold px-2.5 py-1 rounded-full">{c.nom}</span>)}
                   </div>
                 )}
-                <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl p-3">
-                  L'approbation/le rejet d'un artisan n'est pas encore pris en charge par l'API — cette action n'est pas disponible ici.
+                <div className="flex gap-2 pt-1">
+                  <button
+                    onClick={approve}
+                    disabled={statusSaving || profile?.statut_verification === "verifie"}
+                    className="flex-1 flex items-center justify-center gap-2 bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold py-2.5 rounded-xl text-sm disabled:opacity-40">
+                    {statusSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+                    Approuver
+                  </button>
+                  <button
+                    onClick={() => setShowRejectModal(true)}
+                    disabled={statusSaving || profile?.statut_verification === "rejete"}
+                    className="flex-1 flex items-center justify-center gap-2 border border-red-300 text-red-600 hover:bg-red-50 font-bold py-2.5 rounded-xl text-sm disabled:opacity-40">
+                    <XCircle className="w-4 h-4" />
+                    Rejeter
+                  </button>
                 </div>
               </>
             )}
@@ -608,27 +698,49 @@ function ArtisanDetailModal({ artisan, onClose, onStatusChange }: { artisan: Pub
           <button onClick={onClose} className="flex-1 border border-[#242421]/15 text-[#242421] font-medium py-2.5 rounded-xl text-sm px-4">Fermer</button>
         </div>
       </div>
+      {showRejectModal && <RejectArtisanModal onClose={() => setShowRejectModal(false)} onConfirm={reject} />}
     </SimpleModal>
   );
 }
 
 function AdminArtisansPage() {
-  const [tab, setTab] = useState("all");
+  const [tab, setTab] = useState<"all" | "en_attente" | "rejete">("all");
   const [search, setSearch] = useState("");
   const [detailArtisan, setDetailArtisan] = useState<PublicArtisan | null>(null);
   const { data: artisansRes, loading, error, refetch } = useFetch(() => artisansApi.list(), []);
   const artisans: PublicArtisan[] = artisansRes?.data ?? [];
 
+  // GET /admin/artisans?statut_verification=... — rend enfin visibles les
+  // artisans en attente/rejetés, absents de la liste publique ci-dessus.
+  const { data: pendingRes, loading: pendingLoading, error: pendingError, refetch: pendingRefetch } = useFetch(
+    () => (tab !== "all" ? adminArtisansApi.list(tab) : Promise.resolve({ data: [] as PublicArtisanProfil[] })),
+    [tab]
+  );
+  const pendingList: PublicArtisanProfil[] = pendingRes?.data ?? [];
+  // On adapte la forme "profil" vers la forme "liste" attendue par le tableau/modal existants.
+  const pendingAsPublic: PublicArtisan[] = pendingList.map((p) => ({
+    id: p.id, nom: p.nom, prenom: p.prenom, biographie: p.biographie,
+    annees_experience: p.annees_experience, zone_intervention: p.zone_intervention,
+    note_moyenne: p.note_moyenne, nombre_travaux_realises: p.nombre_travaux_realises,
+    disponibilite: p.disponibilite, telephone: p.telephone, ville: p.ville,
+    categories: p.categories,
+  }));
+
+  const activeList = tab === "all" ? artisans : pendingAsPublic;
+  const activeLoading = tab === "all" ? loading : pendingLoading;
+  const activeError = tab === "all" ? error : pendingError;
+  const activeRefetch = tab === "all" ? refetch : pendingRefetch;
+
   // Client-side filter by statut_approbation is not available on PublicArtisan, so we filter by search only
-  const filtered = artisans.filter((a) =>
+  const filtered = activeList.filter((a) =>
     search === "" || `${a.prenom} ${a.nom}`.toLowerCase().includes(search.toLowerCase()) || (a.ville ?? "").toLowerCase().includes(search.toLowerCase())
   );
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="font-display font-black text-xl text-[#242421]">Artisans <span className="text-[#5a5a57] font-normal text-base">({artisans.length})</span></h1>
-        <button onClick={() => refetch()} className="text-xs text-[#386e69] font-semibold hover:underline flex items-center gap-1"><RefreshCw className="w-3 h-3" />Actualiser</button>
+        <h1 className="font-display font-black text-xl text-[#242421]">Artisans <span className="text-[#5a5a57] font-normal text-base">({activeList.length})</span></h1>
+        <button onClick={() => activeRefetch()} className="text-xs text-[#386e69] font-semibold hover:underline flex items-center gap-1"><RefreshCw className="w-3 h-3" />Actualiser</button>
       </div>
 
       <div className="flex gap-3 flex-wrap items-center">
@@ -636,17 +748,21 @@ function AdminArtisansPage() {
           <Search className="w-3.5 h-3.5 text-[#5a5a57]" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Nom, ville..." className="bg-transparent text-xs text-[#242421] outline-none flex-1" />
         </div>
-        {["all"].map((t) => (
+        {([["all", "Tous"], ["en_attente", "En attente"], ["rejete", "Rejetés"]] as const).map(([t, label]) => (
           <button key={t} onClick={() => setTab(t)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${tab === t ? "bg-[#242421] text-[#b6f022]" : "bg-white text-[#5a5a57] hover:bg-[#e9eae5]"}`}>
-            Tous ({artisans.length})
+            {label}
           </button>
         ))}
       </div>
 
-      {loading && <LoadingState label="Chargement des artisans..." />}
-      {error && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger les artisans" />}
+      {activeLoading && <LoadingState label="Chargement des artisans..." />}
+      {activeError && <ApiWarning error={activeError} onRetry={activeRefetch} label="Impossible de charger les artisans" />}
 
-      {!loading && (
+      {!activeLoading && filtered.length === 0 && (
+        <EmptyState label={tab === "en_attente" ? "Aucun artisan en attente de validation" : tab === "rejete" ? "Aucun artisan rejeté" : "Aucun artisan"} />
+      )}
+
+      {!activeLoading && filtered.length > 0 && (
         <ATable headers={["Artisan", "Ville", "Catégories", "Note", "Missions", "Dispo", "Actions"]}>
           {filtered.map((a) => (
             <ATR key={a.id}>
@@ -674,9 +790,8 @@ function AdminArtisansPage() {
           ))}
         </ATable>
       )}
-      {!loading && filtered.length === 0 && <EmptyState label="Aucun artisan trouvé" />}
 
-      {detailArtisan && <ArtisanDetailModal artisan={detailArtisan} onClose={() => setDetailArtisan(null)} onStatusChange={refetch} />}
+      {detailArtisan && <ArtisanDetailModal artisan={detailArtisan} onClose={() => setDetailArtisan(null)} onStatusChange={activeRefetch} />}
     </div>
   );
 }
@@ -1639,27 +1754,59 @@ function AdminProfilePage() {
 // 11. PARAMÈTRES SYSTÈME
 function AdminSettingsPage() {
   const [settingsTab, setSettingsTab] = useState("platform");
-  const [pf, setPf] = useState({ name: "BeninArtisan", tagline: "La plateforme artisans du Bénin", email: "contact@beninartisan.bj", phone: "+229 00 00 00 00" });
-  const [emailNotif, setEmailNotif] = useState(true);
-  const [smsNotif, setSmsNotif] = useState(true);
-  const [mtnEnabled, setMtnEnabled] = useState(true);
-  const [moovEnabled, setMoovEnabled] = useState(true);
-  const [cardEnabled, setCardEnabled] = useState(true);
+  const { data: paramRes, loading, error, refetch } = useFetch(() => adminParametresApi.get(), []);
+  const remote = paramRes?.data ?? null;
+
+  const [pf, setPf] = useState({ nom_plateforme: "", slogan: "", email_contact: "" });
+  const [methods, setMethods] = useState<Record<"mtn" | "moov" | "carte", boolean>>({ mtn: false, moov: false, carte: false });
+  const [notif, setNotif] = useState({ notifications_email: true, notifications_push: true, notifications_sms: true });
   const [twoFA, setTwoFA] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!remote) return;
+    setPf({ nom_plateforme: remote.nom_plateforme ?? "", slogan: remote.slogan ?? "", email_contact: remote.email_contact ?? "" });
+    setMethods({
+      mtn: remote.moyens_paiement_actifs?.includes("mtn") ?? false,
+      moov: remote.moyens_paiement_actifs?.includes("moov") ?? false,
+      carte: remote.moyens_paiement_actifs?.includes("carte") ?? false,
+    });
+    setNotif({
+      notifications_email: remote.notifications_email ?? true,
+      notifications_push: remote.notifications_push ?? true,
+      notifications_sms: remote.notifications_sms ?? true,
+    });
+    setTwoFA(remote.activation_2fa ?? false);
+  }, [remote]);
 
   const tabs = [
     { id: "platform", label: "Plateforme" },
     { id: "payments", label: "Paiements" },
     { id: "notifications", label: "Notifications" },
     { id: "security", label: "Sécurité" },
-    { id: "roles", label: "Rôles admins" },
   ];
 
-  const ADMINS = [
-    { name: "Marie Adjovi", email: "marie@beninartisan.bj", role: "Super Admin", since: "Jan 2022" },
-    { name: "Kofi Boni", email: "kofi@beninartisan.bj", role: "Modérateur", since: "Mars 2023" },
-    { name: "Vous", email: "admin@beninartisan.bj", role: "Super Admin", since: "Fév 2022" },
-  ];
+  // PUT /admin/parametres sauvegarde la configuration complète — on envoie
+  // donc toujours l'objet entier, quel que soit l'onglet actif.
+  const save = async () => {
+    setSaving(true);
+    try {
+      await adminParametresApi.update({
+        nom_plateforme: pf.nom_plateforme,
+        slogan: pf.slogan,
+        email_contact: pf.email_contact,
+        moyens_paiement_actifs: (Object.keys(methods) as Array<keyof typeof methods>).filter((k) => methods[k]),
+        notifications_email: notif.notifications_email,
+        notifications_push: notif.notifications_push,
+        notifications_sms: notif.notifications_sms,
+        activation_2fa: twoFA,
+      });
+      toast.success("Paramètres enregistrés");
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur lors de l'enregistrement");
+    } finally { setSaving(false); }
+  };
 
   return (
     <div className="max-w-4xl mx-auto space-y-4">
@@ -1674,93 +1821,77 @@ function AdminSettingsPage() {
         ))}
       </div>
 
-      {settingsTab === "platform" && (
-        <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
-          <h2 className="font-bold text-[#242421] text-sm">Informations de la plateforme</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <FormInput label="Nom de la plateforme" value={pf.name} onChange={(e) => setPf({ ...pf, name: e.target.value })} />
-            <FormInput label="Slogan" value={pf.tagline} onChange={(e) => setPf({ ...pf, tagline: e.target.value })} />
-            <FormInput label="Email contact" type="email" value={pf.email} onChange={(e) => setPf({ ...pf, email: e.target.value })} />
-            <FormInput label="Téléphone" type="tel" value={pf.phone} onChange={(e) => setPf({ ...pf, phone: e.target.value })} />
-          </div>
-          <button className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-6 py-2.5 rounded-xl text-sm transition-all">Enregistrer</button>
-        </div>
-      )}
+      {loading && <LoadingState label="Chargement des paramètres..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger les paramètres" />}
 
-      {settingsTab === "payments" && (
-        <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
-          <h2 className="font-bold text-[#242421] text-sm">Méthodes de paiement</h2>
-          {[["MTN MoMo", mtnEnabled, setMtnEnabled], ["Moov Money", moovEnabled, setMoovEnabled], ["Carte bancaire (Stripe)", cardEnabled, setCardEnabled]].map(([label, val, fn]) => (
-            <div key={label as string} className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
-              <div><p className="font-semibold text-[#242421] text-sm">{label as string}</p><p className="text-xs text-[#5a5a57] mt-0.5">Méthode de paiement {(val as boolean) ? "active" : "inactive"}</p></div>
-              <Toggle checked={val as boolean} onChange={fn as () => void} label="" />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {settingsTab === "notifications" && (
-        <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
-          <h2 className="font-bold text-[#242421] text-sm">Notifications automatiques</h2>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
-              <div><p className="font-semibold text-[#242421] text-sm">Emails transactionnels</p><p className="text-xs text-[#5a5a57] mt-0.5">Confirmations, factures, alertes</p></div>
-              <Toggle checked={emailNotif} onChange={() => setEmailNotif(!emailNotif)} label="" />
-            </div>
-            <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
-              <div><p className="font-semibold text-[#242421] text-sm">SMS marketing</p><p className="text-xs text-[#5a5a57] mt-0.5">Promotions et actualités</p></div>
-              <Toggle checked={smsNotif} onChange={() => setSmsNotif(!smsNotif)} label="" />
-            </div>
-            {["Alerte nouveau artisan", "Alerte litige ouvert", "Rapport hebdomadaire admin"].map((notif) => (
-              <div key={notif} className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
-                <p className="font-semibold text-[#242421] text-sm">{notif}</p>
-                <Toggle checked={true} onChange={() => {}} label="" />
+      {!loading && !error && (
+        <>
+          {settingsTab === "platform" && (
+            <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
+              <h2 className="font-bold text-[#242421] text-sm">Informations de la plateforme</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <FormInput label="Nom de la plateforme" value={pf.nom_plateforme} onChange={(e) => setPf({ ...pf, nom_plateforme: e.target.value })} />
+                <FormInput label="Slogan" value={pf.slogan} onChange={(e) => setPf({ ...pf, slogan: e.target.value })} />
+                <FormInput label="Email de contact" type="email" value={pf.email_contact} onChange={(e) => setPf({ ...pf, email_contact: e.target.value })} />
               </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {settingsTab === "security" && (
-        <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
-          <h2 className="font-bold text-[#242421] text-sm">Sécurité</h2>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
-              <div><p className="font-semibold text-[#242421] text-sm">Double authentification (2FA)</p><p className="text-xs text-[#5a5a57] mt-0.5">Pour tous les comptes administrateurs</p></div>
-              <Toggle checked={twoFA} onChange={() => setTwoFA(!twoFA)} label="" />
-            </div>
-            {["Sessions actives", "Historique connexions", "Modifier le mot de passe admin"].map((item) => (
-              <button key={item} className="w-full flex items-center justify-between p-3.5 bg-[#f8f9f4] hover:bg-[#e9eae5] rounded-xl transition-colors">
-                <span className="font-semibold text-[#242421] text-sm">{item}</span>
-                <ChevronRight className="w-4 h-4 text-[#5a5a57]" />
+              <button onClick={save} disabled={saving} className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-6 py-2.5 rounded-xl text-sm transition-all disabled:opacity-50 flex items-center gap-2">
+                {saving && <Loader2 className="w-4 h-4 animate-spin" />}Enregistrer
               </button>
-            ))}
-          </div>
-        </div>
-      )}
+            </div>
+          )}
 
-      {settingsTab === "roles" && (
-        <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-bold text-[#242421] text-sm">Administrateurs</h2>
-            <button className="text-xs bg-[#b6f022]/20 text-[#386f21] font-bold px-3 py-1.5 rounded-lg flex items-center gap-1"><Plus className="w-3 h-3" />Inviter</button>
-          </div>
-          <div className="space-y-3">
-            {ADMINS.map((admin) => (
-              <div key={admin.email} className="flex items-center gap-3 p-3.5 bg-[#f8f9f4] rounded-xl">
-                <div className="w-9 h-9 rounded-lg bg-[#242421] flex items-center justify-center text-[#b6f022] font-black text-sm shrink-0">{admin.name[0]}</div>
-                <div className="flex-1">
-                  <p className="font-bold text-[#242421] text-sm">{admin.name}</p>
-                  <p className="text-xs text-[#5a5a57]">{admin.email} · depuis {admin.since}</p>
+          {settingsTab === "payments" && (
+            <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
+              <h2 className="font-bold text-[#242421] text-sm">Méthodes de paiement</h2>
+              {([["mtn", "MTN MoMo"], ["moov", "Moov Money"], ["carte", "Carte bancaire"]] as const).map(([key, label]) => (
+                <div key={key} className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
+                  <div><p className="font-semibold text-[#242421] text-sm">{label}</p><p className="text-xs text-[#5a5a57] mt-0.5">Méthode de paiement {methods[key] ? "active" : "inactive"}</p></div>
+                  <Toggle checked={methods[key]} onChange={() => setMethods({ ...methods, [key]: !methods[key] })} label="" />
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${admin.role === "Super Admin" ? "bg-[#b6f022]/20 text-[#386f21]" : "bg-[#386e69]/12 text-[#386e69]"}`}>{admin.role}</span>
-                  {admin.name !== "Vous" && <button className="text-[#5a5a57] hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>}
+              ))}
+              <button onClick={save} disabled={saving} className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-6 py-2.5 rounded-xl text-sm transition-all disabled:opacity-50 flex items-center gap-2">
+                {saving && <Loader2 className="w-4 h-4 animate-spin" />}Enregistrer
+              </button>
+            </div>
+          )}
+
+          {settingsTab === "notifications" && (
+            <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
+              <h2 className="font-bold text-[#242421] text-sm">Notifications automatiques</h2>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
+                  <div><p className="font-semibold text-[#242421] text-sm">Notifications email</p><p className="text-xs text-[#5a5a57] mt-0.5">Confirmations, factures, alertes</p></div>
+                  <Toggle checked={notif.notifications_email} onChange={() => setNotif({ ...notif, notifications_email: !notif.notifications_email })} label="" />
+                </div>
+                <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
+                  <div><p className="font-semibold text-[#242421] text-sm">Notifications push</p><p className="text-xs text-[#5a5a57] mt-0.5">Alertes dans l'application</p></div>
+                  <Toggle checked={notif.notifications_push} onChange={() => setNotif({ ...notif, notifications_push: !notif.notifications_push })} label="" />
+                </div>
+                <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
+                  <div><p className="font-semibold text-[#242421] text-sm">Notifications SMS</p><p className="text-xs text-[#5a5a57] mt-0.5">Alertes par SMS</p></div>
+                  <Toggle checked={notif.notifications_sms} onChange={() => setNotif({ ...notif, notifications_sms: !notif.notifications_sms })} label="" />
                 </div>
               </div>
-            ))}
-          </div>
-        </div>
+              <button onClick={save} disabled={saving} className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-6 py-2.5 rounded-xl text-sm transition-all disabled:opacity-50 flex items-center gap-2">
+                {saving && <Loader2 className="w-4 h-4 animate-spin" />}Enregistrer
+              </button>
+            </div>
+          )}
+
+          {settingsTab === "security" && (
+            <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
+              <h2 className="font-bold text-[#242421] text-sm">Sécurité</h2>
+              <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
+                <div><p className="font-semibold text-[#242421] text-sm">Double authentification (2FA)</p><p className="text-xs text-[#5a5a57] mt-0.5">Pour tous les comptes administrateurs</p></div>
+                <Toggle checked={twoFA} onChange={() => setTwoFA(!twoFA)} label="" />
+              </div>
+              <button onClick={save} disabled={saving} className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-6 py-2.5 rounded-xl text-sm transition-all disabled:opacity-50 flex items-center gap-2">
+                {saving && <Loader2 className="w-4 h-4 animate-spin" />}Enregistrer
+              </button>
+              <p className="text-xs text-[#5a5a57]">La gestion des comptes admin par rôle se trouve désormais dans <span className="font-semibold">Rôles & permissions</span>.</p>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -2134,60 +2265,119 @@ function AdminDeliveriesPage() {
 
 // 16. RÔLES & PERMISSIONS
 function AdminRolesPage() {
-  const allPerms = ["Accès total", "Gestion rôles", "Suppression comptes", "Paramètres système", "Export données", "Journal activité", "Dashboard", "Gestion artisans", "Gestion clients", "Validation profils", "Support", "Blog", "Dashboard lecture", "Artisans", "Demandes", "Rapports", "Tickets support", "Chat utilisateurs", "Consultation profils", "Notes internes", "Paiements", "Remboursements", "Export CSV", "Commissions", "Séquestre", "Avis & signalements", "Contenu utilisateurs"];
+  const { data: rolesRes, loading: rolesLoading, error: rolesError, refetch: refetchRoles } = useFetch(() => adminRolesApi.list(), []);
+  const { data: permsRes, loading: permsLoading } = useFetch(() => adminRolesApi.listPermissions(), []);
+  const roles: AdminRole[] = rolesRes?.data ?? [];
+  const allPerms: string[] = permsRes?.data ?? [];
+
+  // Comptage des membres par rôle — pas inclus dans GET /admin/roles, on
+  // interroge donc /admin/roles/{role}/utilisateurs en parallèle une fois
+  // les rôles connus.
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (roles.length === 0) return;
+    let cancelled = false;
+    Promise.all(roles.map((r) => adminRolesApi.listUsers(r.role).then((res) => [r.role, res.data.length] as const).catch(() => [r.role, 0] as const)))
+      .then((entries) => { if (!cancelled) setCounts(Object.fromEntries(entries)); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roles.map((r) => r.role).join(",")]);
+
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  const togglePermission = async (role: AdminRole, perm: string) => {
+    if (role.role === "super_admin") return; // protégé côté backend, non modifiable
+    const key = `${role.role}:${perm}`;
+    const next = role.permissions.includes(perm)
+      ? role.permissions.filter((p) => p !== perm)
+      : [...role.permissions, perm];
+    setSavingKey(key);
+    try {
+      await adminRolesApi.updatePermissions(role.role, next);
+      toast.success("Permissions mises à jour");
+      refetchRoles();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur lors de la mise à jour");
+    } finally { setSavingKey(null); }
+  };
+
+  const loading = rolesLoading || permsLoading;
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="font-display font-black text-xl text-[#242421]">Rôles & Permissions</h1>
-        <button onClick={() => toast.success("Rôle ajouté")} className="text-xs bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-2 rounded-lg flex items-center gap-1.5"><Plus className="w-3.5 h-3.5" />Nouveau rôle</button>
       </div>
+      <p className="text-xs text-[#5a5a57] -mt-2">Les 3 rôles back-office sont fixes côté backend (pas de création de rôle) — seules leurs permissions sont modifiables. Le rôle <span className="font-semibold">super_admin</span> est protégé.</p>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {A_ROLES_DATA.map((r) => (
-          <div key={r.role} className="bg-white rounded-xl p-4 shadow-sm border border-[#242421]/5">
-            <div className="flex items-start justify-between mb-3">
-              <div>
-                <p className="font-bold text-[#242421] text-sm">{r.role}</p>
-                <p className="text-xs text-[#5a5a57] mt-0.5">{r.count} membre{r.count > 1 ? "s" : ""}</p>
+      {loading && <LoadingState label="Chargement des rôles..." />}
+      {rolesError && !loading && <ApiWarning error={rolesError} onRetry={refetchRoles} label="Impossible de charger les rôles" />}
+
+      {!loading && !rolesError && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {roles.map((r) => (
+              <div key={r.role} className="bg-white rounded-xl p-4 shadow-sm border border-[#242421]/5">
+                <div className="flex items-start justify-between mb-3">
+                  <div>
+                    <p className="font-bold text-[#242421] text-sm">{r.role}</p>
+                    <p className="text-xs text-[#5a5a57] mt-0.5">{counts[r.role] ?? "…"} membre{(counts[r.role] ?? 0) > 1 ? "s" : ""}</p>
+                  </div>
+                  {r.role === "super_admin" && <span className="text-[10px] font-bold uppercase text-[#5a5a57] bg-[#e9eae5] px-2 py-1 rounded-full">Protégé</span>}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {r.permissions.length === 0
+                    ? <span className="text-[10px] text-[#5a5a57] italic">Aucune permission</span>
+                    : r.permissions.map((p) => <span key={p} className="text-[10px] bg-[#e9eae5] text-[#5a5a57] px-2 py-0.5 rounded font-medium">{p}</span>)}
+                </div>
               </div>
-              <button onClick={() => toast.info("Membre ajouté")} className="text-xs text-[#386e69] font-semibold hover:underline flex items-center gap-0.5"><Plus className="w-3 h-3" />Inviter</button>
+            ))}
+          </div>
+
+          {/* Permission matrix */}
+          <div className="bg-white rounded-xl shadow-sm border border-[#242421]/5 overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#e9eae5]">
+              <p className="font-bold text-[#242421] text-sm">Matrice des permissions</p>
+              <p className="text-xs text-[#5a5a57] mt-0.5">Cliquez une case pour activer/désactiver la permission pour ce rôle.</p>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {r.perms.map((p) => <span key={p} className="text-[10px] bg-[#e9eae5] text-[#5a5a57] px-2 py-0.5 rounded font-medium">{p}</span>)}
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-[#f8f9f4]">
+                    <th className="px-4 py-2.5 text-left font-bold text-[#5a5a57] whitespace-nowrap">Permission</th>
+                    {roles.map((r) => <th key={r.role} className="px-3 py-2.5 text-center font-bold text-[#5a5a57] whitespace-nowrap text-[10px]">{r.role}</th>)}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e9eae5]/50">
+                  {allPerms.map((perm) => (
+                    <tr key={perm} className="hover:bg-[#f8f9f4]">
+                      <td className="px-4 py-2 text-[#242421] font-medium">{perm}</td>
+                      {roles.map((r) => {
+                        const key = `${r.role}:${perm}`;
+                        const has = r.permissions.includes(perm);
+                        const isSuperAdmin = r.role === "super_admin";
+                        return (
+                          <td key={r.role} className="px-3 py-2 text-center">
+                            <button
+                              onClick={() => togglePermission(r, perm)}
+                              disabled={isSuperAdmin || savingKey === key}
+                              className={`w-5 h-5 inline-flex items-center justify-center rounded ${isSuperAdmin ? "cursor-not-allowed" : "hover:bg-[#e9eae5]"}`}
+                              title={isSuperAdmin ? "Rôle protégé" : has ? "Retirer" : "Accorder"}>
+                              {savingKey === key
+                                ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5a5a57]" />
+                                : has ? <Check className="w-3.5 h-3.5 text-[#386f21]" /> : <span className="text-[#e9eae5]">–</span>}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
-        ))}
-      </div>
-
-      {/* Permission matrix */}
-      <div className="bg-white rounded-xl shadow-sm border border-[#242421]/5 overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#e9eae5]">
-          <p className="font-bold text-[#242421] text-sm">Matrice des permissions</p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="bg-[#f8f9f4]">
-                <th className="px-4 py-2.5 text-left font-bold text-[#5a5a57] whitespace-nowrap">Permission</th>
-                {A_ROLES_DATA.map((r) => <th key={r.role} className="px-3 py-2.5 text-center font-bold text-[#5a5a57] whitespace-nowrap text-[10px]">{r.role.split(" ")[0]}</th>)}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#e9eae5]/50">
-              {allPerms.slice(0, 12).map((perm) => (
-                <tr key={perm} className="hover:bg-[#f8f9f4]">
-                  <td className="px-4 py-2 text-[#242421] font-medium">{perm}</td>
-                  {A_ROLES_DATA.map((r) => (
-                    <td key={r.role} className="px-3 py-2 text-center">
-                      {r.perms.includes(perm) ? <Check className="w-3.5 h-3.5 text-[#386f21] mx-auto" /> : <span className="text-[#e9eae5]">–</span>}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }
@@ -2195,29 +2385,43 @@ function AdminRolesPage() {
 // 17. JOURNAL D'ACTIVITÉ
 function AdminActivityPage() {
   const [search, setSearch] = useState("");
-  const [filterType, setFilterType] = useState("all");
+  const [filterEntite, setFilterEntite] = useState("all");
+  const [page, setPage] = useState(1);
 
-  const typeBadge: Record<string, string> = {
-    validation: "bg-[#b6f022]/20 text-[#386f21]",
-    moderation: "bg-[#386e69]/12 text-[#386e69]",
-    payment: "bg-yellow-100 text-yellow-800",
-    settings: "bg-[#e9eae5] text-[#5a5a57]",
-    system: "bg-[#242421]/10 text-[#5a5a57]",
-    suspension: "bg-red-50 text-red-600",
-    content: "bg-blue-50 text-blue-700",
+  const { data: journalRes, loading, error, refetch } = useFetch(
+    () => adminJournalApi.list({ entite: filterEntite !== "all" ? filterEntite : undefined, page }),
+    [filterEntite, page]
+  );
+  const entries: JournalEntry[] = journalRes?.data ?? [];
+  const entites = Array.from(new Set(entries.map((e) => e.entite).filter(Boolean))) as string[];
+
+  const entiteBadge = (entite: string | null) => {
+    if (!entite) return "bg-[#e9eae5] text-[#5a5a57]";
+    const map: Record<string, string> = {
+      artisan: "bg-[#b6f022]/20 text-[#386f21]",
+      paiement: "bg-yellow-100 text-yellow-800",
+      partenaire: "bg-blue-50 text-blue-700",
+      parametre: "bg-[#e9eae5] text-[#5a5a57]",
+      role: "bg-[#386e69]/12 text-[#386e69]",
+      utilisateur: "bg-red-50 text-red-600",
+    };
+    return map[entite] ?? "bg-[#242421]/10 text-[#5a5a57]";
   };
 
-  const filtered = A_ACTIVITY_LOG.filter((e) =>
-    (filterType === "all" || e.type === filterType) &&
-    (e.user.toLowerCase().includes(search.toLowerCase()) || e.action.toLowerCase().includes(search.toLowerCase()))
+  const filtered = entries.filter((e) =>
+    search === "" || e.action.toLowerCase().includes(search.toLowerCase()) ||
+    `${e.utilisateur?.prenom ?? ""} ${e.utilisateur?.nom ?? ""}`.toLowerCase().includes(search.toLowerCase())
   );
 
   const exportCSV = () => {
-    const rows = [["Admin", "Action", "Type", "Date", "IP"], ...filtered.map((e) => [e.user, e.action, e.type, e.date, e.ip])];
+    const rows = [["Admin", "Action", "Entité", "Date"], ...filtered.map((e) => [
+      e.utilisateur ? `${e.utilisateur.prenom ?? ""} ${e.utilisateur.nom ?? ""}`.trim() : "Système",
+      e.action, e.entite ?? "", new Date(e.created_at).toLocaleString("fr-FR"),
+    ])];
     const csv = rows.map((r) => r.join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = "activity-log.csv"; a.click();
+    const a = document.createElement("a"); a.href = url; a.download = "journal-activite.csv"; a.click();
     toast.success("Export CSV téléchargé");
   };
 
@@ -2225,29 +2429,43 @@ function AdminActivityPage() {
     <div className="max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="font-display font-black text-xl text-[#242421]">Journal d'activité</h1>
-        <button onClick={exportCSV} className="text-xs bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-2 rounded-lg flex items-center gap-1.5"><Download className="w-3.5 h-3.5" />Export CSV</button>
+        <button onClick={exportCSV} disabled={filtered.length === 0} className="text-xs bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-2 rounded-lg flex items-center gap-1.5 disabled:opacity-50"><Download className="w-3.5 h-3.5" />Export CSV</button>
       </div>
       <div className="flex gap-3 flex-wrap items-center">
         <div className="flex items-center gap-2 bg-white border border-[#242421]/10 rounded-lg px-3 py-1.5 flex-1 min-w-48">
           <Search className="w-3.5 h-3.5 text-[#5a5a57]" />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rechercher..." className="bg-transparent text-xs text-[#242421] outline-none flex-1" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rechercher une action, un admin..." className="bg-transparent text-xs text-[#242421] outline-none flex-1" />
         </div>
-        <select value={filterType} onChange={(e) => setFilterType(e.target.value)} className="text-xs border border-[#242421]/12 rounded-lg px-2.5 py-1.5 bg-white text-[#242421] outline-none">
-          <option value="all">Tous les types</option>
-          {Object.keys(typeBadge).map((t) => <option key={t} value={t}>{t}</option>)}
+        <select value={filterEntite} onChange={(e) => { setFilterEntite(e.target.value); setPage(1); }} className="text-xs border border-[#242421]/12 rounded-lg px-2.5 py-1.5 bg-white text-[#242421] outline-none">
+          <option value="all">Toutes les entités</option>
+          {entites.map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
       </div>
-      <ATable headers={["Admin", "Action", "Type", "Date", "IP"]}>
-        {filtered.map((e) => (
-          <ATR key={e.id}>
-            <ATD><span className="font-semibold text-sm">{e.user}</span></ATD>
-            <ATD><span className="text-xs">{e.action}</span></ATD>
-            <ATD><span className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-bold ${typeBadge[e.type] || "bg-gray-100 text-gray-600"}`}>{e.type}</span></ATD>
-            <ATD><span className="text-xs text-[#5a5a57]">{e.date}</span></ATD>
-            <ATD mono>{e.ip}</ATD>
-          </ATR>
-        ))}
-      </ATable>
+
+      {loading && <LoadingState label="Chargement du journal..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger le journal" />}
+
+      {!loading && !error && filtered.length === 0 && <EmptyState label="Aucune activité trouvée" />}
+
+      {!loading && !error && filtered.length > 0 && (
+        <>
+          <ATable headers={["Admin", "Action", "Entité", "Date"]}>
+            {filtered.map((e) => (
+              <ATR key={e.id_journal}>
+                <ATD><span className="font-semibold text-sm">{e.utilisateur ? `${e.utilisateur.prenom ?? ""} ${e.utilisateur.nom ?? ""}`.trim() : "Système"}</span></ATD>
+                <ATD><span className="text-xs">{e.action}</span></ATD>
+                <ATD>{e.entite && <span className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-bold ${entiteBadge(e.entite)}`}>{e.entite}</span>}</ATD>
+                <ATD><span className="text-xs text-[#5a5a57]">{new Date(e.created_at).toLocaleString("fr-FR")}</span></ATD>
+              </ATR>
+            ))}
+          </ATable>
+          <div className="flex items-center justify-between">
+            <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1} className="text-xs font-semibold text-[#5a5a57] disabled:opacity-40 flex items-center gap-1"><ChevronLeft className="w-3.5 h-3.5" />Précédent</button>
+            <span className="text-xs text-[#5a5a57]">Page {page}</span>
+            <button onClick={() => setPage((p) => p + 1)} disabled={entries.length === 0} className="text-xs font-semibold text-[#5a5a57] disabled:opacity-40 flex items-center gap-1">Suivant<ChevronRight className="w-3.5 h-3.5" /></button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

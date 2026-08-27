@@ -660,17 +660,37 @@ export const authApi = {
 };
 
 // ─── Utilisateur connecté ───────────────────────────────────────────────────────
-// Le backend n'expose PAS de module /users (aucune route). La seule source de
-// vérité pour "mon profil" est GET /auth/me. Il n'y a pas d'endpoint générique
-// pour modifier nom/prénom/ville d'un client, ni de liste admin des utilisateurs,
-// ni de changement de rôle. Ces fonctions restent typées pour ne pas casser les
-// appels existants mais rejettent clairement — à masquer côté UI.
+// Le backend n'expose pas de liste admin générique des utilisateurs ni de
+// changement de rôle. En revanche, le profil (nom/prénom/téléphone/ville),
+// la photo et l'email disposent maintenant de routes dédiées sous /users/me.
 export const usersApi = {
   me: () => authApi.me(),
-  updateMe: (_data: Partial<{ nom: string; prenom: string; telephone: string; ville: string }>) =>
-    unsupported("La modification du profil client"),
-  deleteMe: () => unsupported("La suppression de compte"),
-  uploadAvatar: (_file: File) => unsupported("Le changement de photo de profil (hors artisan)"),
+  // PUT /users/me — nom, prenom, telephone, ville. L'email n'est JAMAIS
+  // modifiable via cette route (passer par requestEmailChange ci-dessous).
+  updateMe: (data: Partial<{ nom: string; prenom: string; telephone: string; ville: string }>) =>
+    api.put<{ data: AuthUser }>("/users/me", data),
+  // PUT /users/me/photo — multipart, valable pour tous les rôles (pas
+  // seulement artisan, contrairement à artisansApi.updateProfile).
+  uploadAvatar: (file: File) => {
+    const form = new FormData();
+    form.append("photo", file);
+    return api.upload<{ data: AuthUser }>("/users/me/photo", form, "PUT");
+  },
+  // PUT /users/me/email — { email } : envoie un code à 6 chiffres à la
+  // NOUVELLE adresse (preuve de possession) ; le compte est bloqué tant que
+  // le changement n'est pas confirmé.
+  // ⚠️ Nom du champ body à vérifier contre la doc Swagger déployée
+  // (https://benin-artisan.monkoin.com/api/documentation) — supposé "email".
+  requestEmailChange: (nouvelEmail: string) =>
+    api.put<{ message: string }>("/users/me/email", { email: nouvelEmail }),
+  // PUT /users/me/email/confirmer — { code } : valide le code à 6 chiffres
+  // et applique le changement. Le code n'est accepté que pour l'adresse
+  // exacte à laquelle il a été envoyé.
+  confirmEmailChange: (code: string) =>
+    api.put<{ data: AuthUser }>("/users/me/email/confirmer", { code }),
+  // Pas de self-delete : la "suppression" (soft delete) est réservée à
+  // l'admin via adminApi.updateUserStatus(id, "supprime").
+  deleteMe: () => unsupported("La suppression de compte par soi-même (réservé à l'admin)"),
   changePassword: (data: { password: string; password_confirmation: string }) => authApi.changePassword(data),
   list: () => unsupported("La liste des utilisateurs (admin)"),
   getOne: (_id: string) => unsupported("Le détail d'un utilisateur (admin)"),
@@ -683,6 +703,11 @@ export const adminApi = {
   // GET /admin/permissions/check/{permissionCode}
   checkPermission: (permissionCode: string) =>
     api.get<{ message: string; permission: string }>(`/admin/permissions/check/${permissionCode}`),
+  // PUT /admin/users/{user}/statut — { statut: "actif"|"suspendu"|"supprime" }
+  // La "suppression" est un soft delete ; aucun utilisateur ne peut se
+  // supprimer lui-même (voir usersApi.deleteMe).
+  updateUserStatus: (userId: string, statut: "actif" | "suspendu" | "supprime") =>
+    api.put<{ data: AuthUser }>(`/admin/users/${userId}/statut`, { statut }),
 };
 
 // ─── Catégories ───────────────────────────────────────────────────────────────
@@ -727,10 +752,22 @@ export const artisansApi = {
   // Pas de /artisans/me — utiliser authApi.me() puis la relation `.artisan`
   me: () => unsupported("GET /artisans/me (utiliser authApi.me())"),
 
-  // Pas d'endpoint pour approuver/rejeter un artisan (seule la lecture de
-  // `statut_verification` est disponible ; aucune route ne le modifie).
-  updateStatus: (_id: string, _statut: "approuve" | "rejete") =>
-    unsupported("La validation/rejet d'un artisan par l'admin"),
+  // GET /artisans/me/missions — tableau de bord artisan : missions en cours /
+  // terminées / contestées, filtrable par statut.
+  mesMissions: (statut?: StatutMission) =>
+    api.get<{ data: Mission[] }>(`/artisans/me/missions${buildQuery({ statut })}`),
+  // GET /artisans/me/propositions — demandes proposées à l'artisan (mise en
+  // relation directe), filtrable par statut.
+  mesPropositions: (statut?: Proposition["statut"]) =>
+    api.get<{ data: Proposition[] }>(`/artisans/me/propositions${buildQuery({ statut })}`),
+  // GET /artisans/me/solde — somme des paiements de missions réussis, moins
+  // la commission plateforme.
+  monSolde: () => api.get<{ data: { solde: number; total_missions_reussies?: number; commission_totale?: number } }>("/artisans/me/solde"),
+
+  // PUT /admin/artisans/{artisan}/statut — { statut: "verifie"|"rejete", motif? }
+  // Le motif est obligatoire côté backend en cas de rejet (renvoyé à l'artisan).
+  updateStatus: (id: string, statut: "verifie" | "rejete", motif?: string) =>
+    api.put<{ data: PublicArtisanProfil }>(`/admin/artisans/${id}/statut`, { statut, ...(motif ? { motif } : {}) }),
 
   // PUT /artisans/{id} (propriétaire uniquement) — multipart si `photo` fourni
   updateProfile: (id: string, data: {
@@ -788,6 +825,16 @@ export const artisansApi = {
     api.post<{ message: string; data: { id: string; nom: string }[] }>(`/admin/artisans/${id}/categories`, { categories: categorieIds }),
   listAdminCategories: (id: string) =>
     api.get<{ data: { id: string; nom: string }[] }>(`/admin/artisans/${id}/categories`),
+};
+
+// ─── Admin — Validation des artisans ───────────────────────────────────────────
+
+export const adminArtisansApi = {
+  // GET /admin/artisans?statut_verification=en_attente|verifie|rejete
+  // Sans ce filtre backend, ces artisans n'étaient visibles nulle part ailleurs.
+  list: (statut?: "en_attente" | "verifie" | "rejete") =>
+    api.get<{ data: PublicArtisanProfil[] }>(`/admin/artisans${buildQuery({ statut_verification: statut })}`),
+  updateStatus: artisansApi.updateStatus,
 };
 
 // ─── Prestations (catalogue public) ────────────────────────────────────────────
@@ -926,6 +973,10 @@ export const notificationsApi = {
 export const conversationsApi = {
   list: () => api.get<{ data: ConversationSummary[] }>("/conversations"),
   getOne: (id: string) => api.get<{ data: ConversationDetail }>(`/conversations/${id}`),
+  // POST /conversations — { destinataire_id, id_demande? }. Idempotent : si
+  // la conversation existe déjà, elle est renvoyée au lieu d'être dupliquée.
+  create: (destinataireId: string, idDemande?: string) =>
+    api.post<{ data: ConversationDetail }>("/conversations", { destinataire_id: destinataireId, id_demande: idDemande }),
   sendMessage: (conversationId: string, contenu: string, type: string = "texte") =>
     api.post<{ data: ConversationMessage }>(`/conversations/${conversationId}/messages`, { contenu, type }),
   markRead: (conversationId: string, messageId: string) =>
@@ -959,12 +1010,22 @@ export const adminAvisApi = {
     api.put<{ data: AdminAvis }>(`/admin/avis/${id}/moderer`, { statut_moderation }),
 };
 
+// L'artisan concerné répond publiquement à un avis client sur son profil.
+export const avisApi = {
+  // POST /avis/{avis}/reponse — { reponse }
+  repondre: (avisId: string, reponse: string) =>
+    api.post<{ data: AdminAvis }>(`/avis/${avisId}/reponse`, { reponse }),
+};
+
 // ─── Support / Contact ──────────────────────────────────────────────────────────
 
 export const contactApi = {
   // POST /contact — public, 5/h. Champs requis : nom, email, sujet, message
   send: (data: { nom: string; email: string; sujet: string; message: string }) =>
     api.post<{ message: string }>("/contact", data, { skipAuth: true }),
+  // GET /contact/me — l'utilisateur connecté consulte le statut/réponse de
+  // ses propres demandes de contact.
+  mine: () => api.get<{ data: SupportTicket[] }>("/contact/me"),
 };
 
 export const adminSupportApi = {
@@ -1016,6 +1077,200 @@ export const equipementsApi = {
     api.post<{ data: EquipementDevis }>(`/equipements/${equipementId}/devis`, { montant }),
 };
 
+// ─── Favoris (client) ───────────────────────────────────────────────────────────
+
+export const favorisApi = {
+  list: () => api.get<{ data: PublicArtisan[] }>("/favoris"),
+  add: (artisanId: string) => api.post<{ message: string }>("/favoris", { artisan_id: artisanId }),
+  remove: (artisanId: string) => api.delete<{ message: string }>(`/favoris/${artisanId}`),
+};
+
+// ─── Admin — Rôles & permissions ───────────────────────────────────────────────
+
+export interface AdminRole {
+  role: "super_admin" | "administrateur_gerant" | "manager";
+  permissions: string[];
+}
+
+export const adminRolesApi = {
+  // GET /admin/roles — les 3 rôles back-office avec leurs permissions actuelles
+  list: () => api.get<{ data: AdminRole[] }>("/admin/roles"),
+  // GET /admin/permissions — tous les codes de permission disponibles
+  listPermissions: () => api.get<{ data: string[] }>("/admin/permissions"),
+  // PUT /admin/roles/{role}/permissions — remplace la liste. Le rôle
+  // super_admin est protégé côté backend (non modifiable).
+  updatePermissions: (role: string, permissions: string[]) =>
+    api.put<{ data: AdminRole }>(`/admin/roles/${role}/permissions`, { permissions }),
+  // GET /admin/roles/{role}/utilisateurs — comptes admin ayant ce rôle
+  listUsers: (role: string) => api.get<{ data: AuthUser[] }>(`/admin/roles/${role}/utilisateurs`),
+};
+
+// ─── Paramètres de la plateforme ────────────────────────────────────────────────
+
+export interface ParametresPublic {
+  nom_plateforme: string;
+  slogan: string | null;
+  moyens_paiement_actifs: string[];
+}
+
+export interface ParametresAdmin extends ParametresPublic {
+  email_contact: string | null;
+  notifications_email: boolean;
+  notifications_push: boolean;
+  notifications_sms: boolean;
+  activation_2fa: boolean;
+}
+
+export const parametresApi = {
+  // GET /parametres — version publique, quasi-statique → mise en cache
+  get: () => cachedGet("parametres:public", () => api.get<{ data: ParametresPublic }>("/parametres")),
+};
+
+export const adminParametresApi = {
+  // GET /admin/parametres — version complète (+ contact, notifications, 2FA)
+  get: () => api.get<{ data: ParametresAdmin }>("/admin/parametres"),
+  // PUT /admin/parametres — sauvegarde la config complète
+  update: (data: Partial<ParametresAdmin>) =>
+    api.put<{ data: ParametresAdmin }>("/admin/parametres", data).then((res) => {
+      invalidateCache("parametres:");
+      return res;
+    }),
+};
+
+// ─── Journal d'activité (admin) ────────────────────────────────────────────────
+
+export interface JournalEntry {
+  id_journal: string;
+  utilisateur?: { id: string; nom: string | null; prenom: string | null } | null;
+  action: string;
+  entite: string | null;
+  id_entite?: string | null;
+  details?: unknown;
+  created_at: string;
+}
+
+export const adminJournalApi = {
+  // GET /admin/journal — actions des comptes admin, filtrable et paginée
+  list: (params?: { utilisateur_id?: string; action?: string; entite?: string; date?: string; page?: number }) =>
+    api.get<{ data: JournalEntry[] }>(`/admin/journal${buildQuery(params)}`),
+};
+
+// ─── Société partenaire ────────────────────────────────────────────────────────
+
+export interface Partenaire {
+  id_utilisateur: string;
+  raison_sociale: string;
+  contact: string | null;
+  zones: string[] | null;
+  materiaux: string[] | null;
+  statut_validation: "en_attente" | "valide" | "rejete";
+  created_at?: string;
+}
+
+export const partenairesApi = {
+  // GET /partenaires/me — son propre profil d'entreprise
+  me: () => api.get<{ data: Partenaire }>("/partenaires/me"),
+  // PUT /partenaires/me — modification du profil
+  updateMe: (data: Partial<{ raison_sociale: string; contact: string; zones: string[]; materiaux: string[] }>) =>
+    api.put<{ data: Partenaire }>("/partenaires/me", data),
+  // POST /partenaires/me/documents — multipart : document justificatif
+  // (registre de commerce, assurance...)
+  addDocument: (form: FormData) => api.upload<{ message: string }>("/partenaires/me/documents", form),
+  // GET /partenaires/me/devis — historique consolidé de tous ses devis
+  mesDevis: () => api.get<{ data: EquipementDevis[] }>("/partenaires/me/devis"),
+};
+
+export const adminPartenairesApi = {
+  // GET /admin/partenaires — filtrable par statut de validation
+  list: (statut?: "en_attente" | "valide" | "rejete") =>
+    api.get<{ data: Partenaire[] }>(`/admin/partenaires${buildQuery({ statut })}`),
+  // PUT /admin/partenaires/{id}/statut — valide/rejette une société partenaire
+  updateStatus: (id: string, statut: "valide" | "rejete") =>
+    api.put<{ data: Partenaire }>(`/admin/partenaires/${id}/statut`, { statut }),
+};
+
+// ─── Recherche globale ──────────────────────────────────────────────────────────
+
+export interface SearchResults {
+  categories?: Category[];
+  prestations?: Prestation[];
+  artisans?: PublicArtisan[];
+}
+
+export const searchApi = {
+  // GET /search?q=&type=&limit= — publique, unifie catégories/prestations/artisans
+  search: (q: string, type?: "categories" | "prestations" | "artisans", limit?: number) =>
+    api.get<{ data: SearchResults }>(`/search${buildQuery({ q, type, limit })}`, { skipAuth: true }),
+};
+
+// ─── Paiements (FedaPay) ────────────────────────────────────────────────────────
+
+export type StatutPaiement = "en_attente" | "reussi" | "echoue" | "rembourse";
+
+export interface Paiement {
+  id_paiement: string;
+  type: "mission" | "abonnement";
+  methode: "mtn" | "moov" | "carte";
+  montant: number;
+  statut: StatutPaiement;
+  checkout_url?: string | null;
+  id_mission?: string | null;
+  id_abonnement?: string | null;
+  created_at: string;
+}
+
+export const paiementsApi = {
+  // POST /paiements — { type, methode, id_mission? | id_abonnement? }
+  // → renvoie checkout_url à ouvrir côté frontend pour finaliser le paiement.
+  create: (data: {
+    type: "mission" | "abonnement";
+    methode: "mtn" | "moov" | "carte";
+    id_mission?: string;
+    id_abonnement?: string;
+  }) => api.post<{ data: Paiement }>("/paiements", data),
+  // GET /paiements/{id} — propriétaire ou admin autorisé
+  getOne: (id: string) => api.get<{ data: Paiement }>(`/paiements/${id}`),
+  // POST /paiements/{id}/rembourser — client (mission en litige) ou admin (sans restriction)
+  rembourser: (id: string) => api.post<{ data: Paiement }>(`/paiements/${id}/rembourser`, {}),
+  // Note : POST /paiements/webhook est appelé par FedaPay côté serveur, pas
+  // depuis le frontend — volontairement absent d'ici.
+};
+
+export const adminPaiementsApi = {
+  // GET /admin/paiements/commissions — total transactions + commissions perçues
+  commissions: () =>
+    api.get<{ data: { total_transactions: number; total_commissions: number } }>("/admin/paiements/commissions"),
+};
+
+// ─── Abonnements Premium ────────────────────────────────────────────────────────
+
+export type OffreAbonnement = "mensuel" | "annuel";
+export type StatutAbonnement = "actif" | "expire" | "resilie" | "en_attente_paiement";
+
+export interface Abonnement {
+  id_abonnement: string;
+  offre: OffreAbonnement;
+  statut: StatutAbonnement;
+  date_debut: string | null;
+  date_fin: string | null;
+  created_at?: string;
+}
+
+export const abonnementsApi = {
+  // GET /abonnements/me — abonnement actuel (plan, dates, statut calculé) + historique
+  me: () => api.get<{ data: Abonnement | null; historique?: Abonnement[] }>("/abonnements/me"),
+  // POST /abonnements — { offre, methode_paiement } → initie un paiement
+  // FedaPay ; l'abonnement devient actif à la confirmation du paiement.
+  souscrire: (offre: OffreAbonnement, methodePaiement: "mtn" | "moov" | "carte") =>
+    api.post<{ data: Abonnement; paiement?: Paiement }>("/abonnements", { offre, methode_paiement: methodePaiement }),
+  // PUT /abonnements/{id} — change d'offre (mensuel <-> annuel), déclenche un
+  // nouveau paiement pour la nouvelle période, sans proratisation.
+  changerOffre: (id: string, offre: OffreAbonnement) =>
+    api.put<{ data: Abonnement; paiement?: Paiement }>(`/abonnements/${id}`, { offre }),
+  // DELETE /abonnements/{id} — résilie, repasse immédiatement sur l'offre gratuite
+  resilier: (id: string) => api.delete<{ message: string }>(`/abonnements/${id}`),
+};
+
 // ─── Tableaux de bord ───────────────────────────────────────────────────────────
 // Aucune route /dashboard/* côté backend. Les compteurs sont recalculés côté
 // client à partir des listes déjà disponibles (demandes/missions), quand le rôle
@@ -1054,8 +1309,23 @@ export const dashboardApi = {
       },
     };
   },
-  // Pas de source backend pour un artisan (GET /missions est réservé client) — masquer côté UI.
-  artisan: (): Promise<{ data: DashboardArtisan | null }> => unsupported("Le tableau de bord artisan").catch(() => ({ data: null })),
+  // Calculé à partir de artisansApi.mesMissions() — désormais disponible via
+  // GET /artisans/me/missions.
+  artisan: async (): Promise<{ data: DashboardArtisan | null }> => {
+    try {
+      const { data } = await artisansApi.mesMissions();
+      return {
+        data: {
+          total_missions: data.length,
+          missions_en_cours: data.filter((m) => m.statut === "en_cours").length,
+          missions_terminees: data.filter((m) => m.statut === "terminee").length,
+          total_revenus: data.reduce((acc, m) => acc + (m.statut === "terminee" ? Number(m.montant_final ?? 0) : 0), 0),
+        },
+      };
+    } catch {
+      return { data: null };
+    }
+  },
   // Calculé à partir de adminDemandesApi.list() + artisansApi.list()
   admin: async (): Promise<{ data: DashboardAdmin }> => {
     const [demandesRes, artisansRes] = await Promise.all([adminDemandesApi.list(), artisansApi.list()]);

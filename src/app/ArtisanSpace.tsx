@@ -3,14 +3,14 @@ import { motion } from "motion/react";
 import { toast } from "sonner";
 import {
   AlertCircle, BadgeCheck, Bell, Calendar, Camera, Check, CheckCircle,
-  ChevronDown, ChevronRight, ChevronUp, Clock,
+  ChevronDown, ChevronRight, ChevronUp, Clock, Loader2,
   FileCheck, LayoutDashboard, LifeBuoy, LogOut,
   Menu, MessageSquare, Package, Plus, Receipt,
   Search, Send, Star, Trash2, Upload, User, Wallet,
   Wrench, X,
 } from "lucide-react";
 import { Page, OpenModal, inputBase, inputNormal, inputError, FieldError, FormInput, FormTextarea, PrimaryBtn, SimpleModal } from "./shared";
-import { missionsApi, demandesApi, artisansApi, dashboardApi, conversationsApi, Mission, DevisItem, PublicArtisanProfil, PublicReview, CatalogueItem, Certification, DashboardArtisan, ConversationSummary, ConversationMessage, ApiError } from "./api";
+import { missionsApi, demandesApi, artisansApi, dashboardApi, conversationsApi, Mission, Proposition, DevisItem, PublicArtisanProfil, PublicReview, CatalogueItem, Certification, DashboardArtisan, ConversationSummary, ConversationMessage, ApiError } from "./api";
 import { LoadingState, EmptyState, ErrorState, ApiWarning, StatusBadge, relativeTime, useFetch } from "./ui-components";
 import { AppContext } from "./useAppStore";
 
@@ -283,8 +283,8 @@ function ArtisanDashPage({ setArtisanPage }: { setArtisanPage: (p: ArtisanPage) 
               {[
                 { label: "Voir mes demandes", icon: Package, action: () => setArtisanPage("requests") },
                 { label: "Gérer le planning", icon: Calendar, action: () => setArtisanPage("planning") },
-                { label: "Mes missions", icon: CheckCircle, action: () => setArtisanPage("missions") },
-                { label: "Mes revenus", icon: Wallet, action: () => setArtisanPage("revenus") },
+                { label: "Mes missions", icon: CheckCircle, action: () => setArtisanPage("requests") },
+                { label: "Mes revenus", icon: Wallet, action: () => setArtisanPage("revenues") },
               ].map(({ label, icon: Icon, action }) => (
                 <button key={label} onClick={action} className="flex items-center gap-3 p-4 bg-[#f8f9f4] hover:bg-[#e9eae5] border border-[#242421]/5 rounded-xl transition-colors text-left">
                   <Icon className="w-5 h-5 text-[#386e69] shrink-0" />
@@ -379,14 +379,147 @@ function ArtisanDashPage({ setArtisanPage }: { setArtisanPage: (p: ArtisanPage) 
   );
 }
 
-// 2. MES MISSIONS
-// GET /missions est réservé aux clients côté backend (403 pour un artisan) :
-// il n'existe aucune route pour qu'un artisan liste ses missions. On masque
-// la liste, mais on garde un accès direct aux vraies actions
-// (terminer/confirmer/contester une mission) via son identifiant — reçu par
-// notification ou dans la conversation liée — comme pour la soumission de
-// devis (page "Devis").
+// 2. MES MISSIONS & PROPOSITIONS
+// GET /artisans/me/missions et GET /artisans/me/propositions débloquent enfin
+// le vrai tableau de bord artisan (avant : aucune route pour lister, on ne
+// pouvait agir que par ID collé manuellement).
 function ArtisanRequestsPage({ setArtisanPage }: { setArtisanPage: (p: ArtisanPage) => void }) {
+  const [tab, setTab] = useState<"missions" | "propositions">("missions");
+  const [statutFilter, setStatutFilter] = useState<string>("");
+
+  const { data: missionsRes, loading: missionsLoading, error: missionsError, refetch: refetchMissions } = useFetch(
+    () => artisansApi.mesMissions((statutFilter || undefined) as any), [statutFilter]
+  );
+  const missions: Mission[] = missionsRes?.data ?? [];
+
+  const { data: propRes, loading: propLoading, error: propError, refetch: refetchProp } = useFetch(
+    () => artisansApi.mesPropositions(), []
+  );
+  const propositions: Proposition[] = propRes?.data ?? [];
+
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+
+  const doAction = async (missionId: string, action: "terminer" | "confirmer" | "contester") => {
+    setActionLoading(`${missionId}:${action}`);
+    try {
+      await missionsApi[action](missionId);
+      toast.success("Mission mise à jour !");
+      refetchMissions();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Action impossible sur cette mission");
+    } finally { setActionLoading(null); }
+  };
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-5">
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-between">
+        <div>
+          <h1 className="font-display font-black text-2xl text-[#242421]">Mes missions</h1>
+          <p className="text-[#5a5a57] text-sm mt-0.5">Missions confiées et demandes proposées</p>
+        </div>
+        <button onClick={() => setArtisanPage("quotes")} className="bg-[#386e69] hover:bg-[#2d5a56] text-white font-bold px-4 py-2.5 rounded-xl text-sm transition-all flex items-center gap-1.5">
+          <Plus className="w-4 h-4" /> Soumettre un devis
+        </button>
+      </motion.div>
+
+      <div className="flex gap-2 bg-white rounded-xl border border-[#242421]/8 p-1.5 w-fit">
+        {([["missions", "Missions"], ["propositions", "Propositions"]] as const).map(([id, label]) => (
+          <button key={id} onClick={() => setTab(id)} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${tab === id ? "bg-[#242421] text-[#b6f022]" : "text-[#5a5a57] hover:bg-[#e9eae5]"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "missions" && (
+        <>
+          <div className="flex gap-2 flex-wrap">
+            {([["", "Toutes"], ["en_cours", "En cours"], ["terminee", "Terminées"], ["litige", "Contestées"]] as const).map(([val, label]) => (
+              <button key={val} onClick={() => setStatutFilter(val)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${statutFilter === val ? "bg-[#242421] text-[#b6f022]" : "bg-white text-[#5a5a57] hover:bg-[#e9eae5] border border-[#242421]/8"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {missionsLoading && <LoadingState label="Chargement des missions..." />}
+          {missionsError && !missionsLoading && <ApiWarning error={missionsError} onRetry={refetchMissions} label="Impossible de charger vos missions" />}
+
+          {!missionsLoading && !missionsError && missions.length === 0 && (
+            <div className="bg-white rounded-2xl p-10 text-center shadow-sm border border-[#242421]/5">
+              <Package className="w-12 h-12 text-[#242421]/15 mx-auto mb-4" />
+              <p className="text-[#5a5a57] font-semibold mb-2">Aucune mission {statutFilter ? "dans ce statut" : "pour le moment"}</p>
+              <p className="text-[#5a5a57] text-sm max-w-md mx-auto">Vous êtes notifié dès qu{"'"}une demande vous est confiée.</p>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {missions.map((m) => (
+              <div key={m.id_mission} className="bg-white rounded-2xl p-4 shadow-sm border border-[#242421]/5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-bold text-[#242421] text-sm truncate">{m.demande?.description || `Mission ${m.id_mission.slice(0, 8)}`}</p>
+                    <p className="text-xs text-[#5a5a57] mt-0.5">
+                      {m.client ? `${m.client.prenom ?? ""} ${m.client.nom ?? ""}`.trim() : "Client"} · {m.montant_final != null ? `${m.montant_final.toLocaleString("fr-FR")} FCFA` : "Montant à définir"}
+                    </p>
+                  </div>
+                  <StatusBadge status={m.statut} />
+                </div>
+                {m.statut === "en_cours" && (
+                  <div className="flex gap-2 mt-3 flex-wrap">
+                    <button onClick={() => doAction(m.id_mission, "terminer")} disabled={actionLoading !== null}
+                      className="flex items-center gap-1.5 bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-1.5 rounded-lg text-xs disabled:opacity-50">
+                      {actionLoading === `${m.id_mission}:terminer` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />} Marquer terminée
+                    </button>
+                    <button onClick={() => doAction(m.id_mission, "contester")} disabled={actionLoading !== null}
+                      className="px-3 py-1.5 rounded-lg border border-red-200 text-red-500 text-xs font-semibold hover:bg-red-50 disabled:opacity-50">
+                      Contester
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {tab === "propositions" && (
+        <>
+          {propLoading && <LoadingState label="Chargement des propositions..." />}
+          {propError && !propLoading && <ApiWarning error={propError} onRetry={refetchProp} label="Impossible de charger vos propositions" />}
+
+          {!propLoading && !propError && propositions.length === 0 && (
+            <div className="bg-white rounded-2xl p-10 text-center shadow-sm border border-[#242421]/5">
+              <Send className="w-12 h-12 text-[#242421]/15 mx-auto mb-4" />
+              <p className="text-[#5a5a57] font-semibold mb-2">Aucune proposition reçue</p>
+              <p className="text-[#5a5a57] text-sm max-w-md mx-auto">Les demandes proposées directement par un client (mise en relation directe) apparaîtront ici.</p>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {propositions.map((p) => (
+              <div key={p.id_proposition} className="bg-white rounded-2xl p-4 shadow-sm border border-[#242421]/5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-semibold text-[#242421] text-sm">Demande {p.id_demande.slice(0, 8)}</p>
+                  <p className="text-xs text-[#5a5a57] mt-0.5">Proposée le {new Date(p.date_proposition).toLocaleDateString("fr-FR")}</p>
+                </div>
+                <span className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${p.statut === "selectionnee" ? "bg-[#b6f022]/20 text-[#386f21]" : p.statut === "non_retenue" ? "bg-red-50 text-red-600" : "bg-[#e9eae5] text-[#5a5a57]"}`}>
+                  {p.statut === "selectionnee" ? "Sélectionnée" : p.statut === "non_retenue" ? "Non retenue" : "En attente"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Mettre à jour une mission par son identifiant — utile si l'ID vient d'ailleurs (notification, conversation) */}
+      <details className="bg-white rounded-2xl shadow-sm border border-[#242421]/5">
+        <summary className="p-4 text-sm font-bold text-[#242421] cursor-pointer">Mettre à jour une mission par ID</summary>
+        <ManualMissionActionPanel onDone={refetchMissions} />
+      </details>
+    </div>
+  );
+}
+
+function ManualMissionActionPanel({ onDone }: { onDone: () => void }) {
   const [missionId, setMissionId] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<Mission | null>(null);
@@ -399,6 +532,7 @@ function ArtisanRequestsPage({ setArtisanPage }: { setArtisanPage: (p: ArtisanPa
       const res = await missionsApi[action](id);
       setLastResult(res.data);
       toast.success("Mission mise à jour !");
+      onDone();
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Action impossible sur cette mission");
     } finally {
@@ -407,49 +541,28 @@ function ArtisanRequestsPage({ setArtisanPage }: { setArtisanPage: (p: ArtisanPa
   };
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display font-black text-2xl text-[#242421]">Mes missions</h1>
-          <p className="text-[#5a5a57] text-sm mt-0.5">La liste de vos missions arrive bientôt</p>
-        </div>
-        <button onClick={() => setArtisanPage("quotes")} className="bg-[#386e69] hover:bg-[#2d5a56] text-white font-bold px-4 py-2.5 rounded-xl text-sm transition-all flex items-center gap-1.5">
-          <Plus className="w-4 h-4" /> Soumettre un devis
+    <div className="px-4 pb-4 space-y-3">
+      <input value={missionId} onChange={(e) => setMissionId(e.target.value)} placeholder="ID de la mission..." className={`${inputNormal} font-mono`} />
+      <div className="flex gap-2 flex-wrap">
+        <button onClick={() => doAction("terminer")} disabled={!missionId.trim() || actionLoading !== null}
+          className="flex-1 min-w-[120px] bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold py-2.5 rounded-xl text-sm disabled:opacity-50 flex items-center justify-center gap-1.5">
+          {actionLoading === "terminer" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Terminer
         </button>
-      </motion.div>
-
-      <div className="bg-white rounded-2xl p-10 text-center shadow-sm border border-[#242421]/5">
-        <Package className="w-12 h-12 text-[#242421]/15 mx-auto mb-4" />
-        <p className="text-[#5a5a57] font-semibold mb-2">Liste des missions bientôt disponible</p>
-        <p className="text-[#5a5a57] text-sm max-w-md mx-auto">Vous êtes notifié dès qu{"'"}une demande vous est confiée, et pouvez échanger avec le client via la messagerie.</p>
+        <button onClick={() => doAction("confirmer")} disabled={!missionId.trim() || actionLoading !== null}
+          className="flex-1 min-w-[120px] border border-[#242421]/15 hover:border-[#386e69] text-[#242421] font-semibold py-2.5 rounded-xl text-sm disabled:opacity-50 flex items-center justify-center gap-1.5">
+          {actionLoading === "confirmer" ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Confirmer
+        </button>
+        <button onClick={() => doAction("contester")} disabled={!missionId.trim() || actionLoading !== null}
+          className="px-4 py-2.5 rounded-xl border border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-all disabled:opacity-50">
+          {actionLoading === "contester" ? <Loader2 className="w-4 h-4 animate-spin" /> : "Contester"}
+        </button>
       </div>
-
-      {/* Mettre à jour une mission par son identifiant */}
-      <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5 space-y-3">
-        <h2 className="font-bold text-[#242421] text-sm">Mettre à jour une mission</h2>
-        <p className="text-xs text-[#5a5a57]">Collez l{"'"}identifiant de la mission (reçu par notification) pour la marquer terminée, la confirmer ou la contester.</p>
-        <input value={missionId} onChange={(e) => setMissionId(e.target.value)} placeholder="ID de la mission..." className={`${inputNormal} font-mono`} />
-        <div className="flex gap-2 flex-wrap">
-          <button onClick={() => doAction("terminer")} disabled={!missionId.trim() || actionLoading !== null}
-            className="flex-1 min-w-[120px] bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold py-2.5 rounded-xl text-sm disabled:opacity-50 flex items-center justify-center gap-1.5">
-            {actionLoading === "terminer" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />} Terminer
-          </button>
-          <button onClick={() => doAction("confirmer")} disabled={!missionId.trim() || actionLoading !== null}
-            className="flex-1 min-w-[120px] border border-[#242421]/15 hover:border-[#386e69] text-[#242421] font-semibold py-2.5 rounded-xl text-sm disabled:opacity-50 flex items-center justify-center gap-1.5">
-            {actionLoading === "confirmer" ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Confirmer
-          </button>
-          <button onClick={() => doAction("contester")} disabled={!missionId.trim() || actionLoading !== null}
-            className="px-4 py-2.5 rounded-xl border border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-all disabled:opacity-50">
-            {actionLoading === "contester" ? <Loader2 className="w-4 h-4 animate-spin" /> : "Contester"}
-          </button>
+      {lastResult && (
+        <div className="flex items-center justify-between bg-[#f8f9f4] rounded-xl p-3 text-sm">
+          <span className="text-[#5a5a57]">Mission {lastResult.id_mission.slice(0, 8)}</span>
+          <StatusBadge status={lastResult.statut} />
         </div>
-        {lastResult && (
-          <div className="flex items-center justify-between bg-[#f8f9f4] rounded-xl p-3 text-sm">
-            <span className="text-[#5a5a57]">Mission {lastResult.id_mission.slice(0, 8)}</span>
-            <StatusBadge status={lastResult.statut} />
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 }

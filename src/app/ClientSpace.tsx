@@ -21,8 +21,8 @@ import {
 } from "./shared";
 import { AppContext } from "./useAppStore";
 import {
-  dashboardApi, demandesApi, conversationsApi, usersApi,
-  Demande, DevisItem, Proposition, ConversationSummary, ConversationMessage, ApiError,
+  dashboardApi, demandesApi, conversationsApi, usersApi, favorisApi,
+  Demande, DevisItem, Proposition, ConversationSummary, ConversationMessage, ApiError, PublicArtisan,
 } from "./api";
 import { LoadingState, EmptyState, ErrorState, ApiWarning, StatusBadge, relativeTime, useFetch } from "./ui-components";
 
@@ -959,10 +959,24 @@ function ClientPaymentsPage({ openModal }: { openModal: OpenModal }) {
   );
 }
 
-// 6. FAVORIS — pas d'endpoint backend (`/favoris` n'existe pas) : masqué proprement
-// plutôt que d'afficher une liste d'artisans fictifs qu'on ne peut ni sauvegarder
-// ni synchroniser avec le compte du client.
+// 6. FAVORIS — GET /favoris, DELETE /favoris/{artisan}
 function ClientFavoritesPage({ openModal }: { openModal: OpenModal }) {
+  const { data: favRes, loading, error, refetch } = useFetch(() => favorisApi.list(), []);
+  const favoris: PublicArtisan[] = favRes?.data ?? [];
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const remove = async (artisanId: string) => {
+    setRemovingId(artisanId);
+    try {
+      await favorisApi.remove(artisanId);
+      toast.success("Retiré des favoris");
+      refetch();
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Erreur lors de la suppression";
+      toast.error(msg);
+    } finally { setRemovingId(null); }
+  };
+
   return (
     <div className="max-w-4xl mx-auto space-y-5">
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
@@ -970,11 +984,45 @@ function ClientFavoritesPage({ openModal }: { openModal: OpenModal }) {
         <p className="text-[#5a5a57] text-sm mt-0.5">Retrouvez facilement vos artisans préférés</p>
       </motion.div>
 
-      <div className="bg-white rounded-2xl p-16 text-center shadow-sm border border-[#242421]/5">
-        <Heart className="w-12 h-12 text-[#242421]/15 mx-auto mb-4" />
-        <p className="text-[#5a5a57] text-lg font-semibold mb-2">Fonctionnalité bientôt disponible</p>
-        <p className="text-[#5a5a57] text-sm max-w-md mx-auto">L{"'"}enregistrement d{"'"}artisans en favoris arrive prochainement. En attendant, retrouvez vos artisans dans l{"'"}historique de vos demandes.</p>
-      </div>
+      {loading && <LoadingState label="Chargement des favoris..." />}
+      {error && !loading && <ErrorState message={error.message} onRetry={refetch} />}
+
+      {!loading && !error && favoris.length === 0 && (
+        <div className="bg-white rounded-2xl p-16 text-center shadow-sm border border-[#242421]/5">
+          <Heart className="w-12 h-12 text-[#242421]/15 mx-auto mb-4" />
+          <p className="text-[#5a5a57] text-lg font-semibold mb-2">Aucun favori pour le moment</p>
+          <p className="text-[#5a5a57] text-sm max-w-md mx-auto">Ajoutez des artisans en favoris depuis leur profil pour les retrouver ici.</p>
+        </div>
+      )}
+
+      {!loading && !error && favoris.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {favoris.map((a) => {
+            const rating = a.note_moyenne != null ? parseFloat(String(a.note_moyenne)) : 0;
+            return (
+              <div key={a.id} className="bg-white rounded-2xl p-4 shadow-sm border border-[#242421]/5 flex items-center gap-4">
+                <div className="w-12 h-12 rounded-xl bg-[#e9eae5] flex items-center justify-center shrink-0">
+                  <User className="w-5 h-5 text-[#5a5a57]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-[#242421] text-sm truncate">{a.prenom} {a.nom}</p>
+                  <div className="flex items-center gap-2 mt-0.5">
+                    <StarRating rating={rating} size={12} />
+                    <span className="text-xs text-[#5a5a57]">{a.ville || "Ville non renseignée"}</span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => remove(a.id)}
+                  disabled={removingId === a.id}
+                  className="w-8 h-8 rounded-full bg-[#e9eae5] hover:bg-red-100 flex items-center justify-center shrink-0 disabled:opacity-50"
+                  title="Retirer des favoris">
+                  {removingId === a.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Heart className="w-3.5 h-3.5 fill-red-500 text-red-500" />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -986,6 +1034,9 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
   const me = meRes?.data ?? store?.currentUser ?? null;
 
   const [f, setF] = useState({ nom: "", prenom: "", ville: "" });
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Password change state
   const [pwOpen, setPwOpen] = useState(false);
@@ -998,10 +1049,34 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
     }
   }, [me?.id_utilisateur]);
 
-  // La modification du profil (nom/prénom/ville) et le changement de photo
-  // n'ont pas d'endpoint backend (usersApi.updateMe / uploadAvatar) : les champs
-  // ci-dessous sont donc affichés en lecture seule plutôt que de simuler une
-  // sauvegarde qui échouerait silencieusement.
+  const dirty = !!me && (f.nom !== me.nom || f.prenom !== me.prenom || f.ville !== ((me as Record<string, unknown>).ville as string ?? ""));
+
+  const saveProfile = async () => {
+    setProfileSaving(true);
+    try {
+      await usersApi.updateMe(f);
+      toast.success("Profil mis à jour !");
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Erreur lors de la sauvegarde";
+      toast.error(msg);
+    } finally { setProfileSaving(false); }
+  };
+
+  const onAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAvatarUploading(true);
+    try {
+      await usersApi.uploadAvatar(file);
+      toast.success("Photo de profil mise à jour !");
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Erreur lors de l'envoi de la photo";
+      toast.error(msg);
+    } finally {
+      setAvatarUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
   const savePassword = async () => {
     if (!pw.password || !pw.password_confirmation) return;
@@ -1038,6 +1113,14 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
                 ? <img src={me.photo} alt="" className="w-full h-full object-cover" />
                 : <User className="w-8 h-8 text-[#5a5a57]" />}
             </div>
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              disabled={avatarUploading}
+              className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#242421] text-white flex items-center justify-center shadow-sm disabled:opacity-50"
+              title="Changer la photo">
+              {avatarUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <User className="w-3.5 h-3.5" />}
+            </button>
+            <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={onAvatarSelected} />
           </div>
           <div>
             <p className="font-display font-bold text-xl text-[#242421]">
@@ -1053,16 +1136,24 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
         </div>
       </div>
 
-      {/* Personal info — lecture seule : pas d'endpoint backend pour modifier le profil client */}
+      {/* Personal info — éditable via PUT /users/me (l'email n'est jamais modifiable ici) */}
       <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5">
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-bold text-[#242421] text-sm">Informations personnelles</h2>
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#5a5a57] bg-[#e9eae5] px-2 py-1 rounded-full">Modification bientôt disponible</span>
+          {dirty && (
+            <button
+              onClick={saveProfile}
+              disabled={profileSaving}
+              className="text-xs bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-1.5 rounded-full disabled:opacity-50 flex items-center gap-1.5">
+              {profileSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+              Enregistrer
+            </button>
+          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <FormInput label="Prénom" value={f.prenom} disabled readOnly />
-          <FormInput label="Nom" value={f.nom} disabled readOnly />
-          <FormInput label="Ville" value={f.ville || "Non renseignée"} disabled readOnly />
+          <FormInput label="Prénom" value={f.prenom} onChange={(e) => setF({ ...f, prenom: e.target.value })} />
+          <FormInput label="Nom" value={f.nom} onChange={(e) => setF({ ...f, nom: e.target.value })} />
+          <FormInput label="Ville" value={f.ville} onChange={(e) => setF({ ...f, ville: e.target.value })} placeholder="Non renseignée" />
         </div>
       </div>
 
