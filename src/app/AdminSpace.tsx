@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Page, inputBase, inputNormal, inputError, FieldError, FormInput, FormTextarea, PrimaryBtn, SimpleModal, Toggle, resolveCategoryIcon, CATEGORY_ICON_OPTIONS } from "./shared";
 import { AppContext } from "./useAppStore";
-import { dashboardApi, adminDemandesApi, artisansApi, adminArtisansApi, categoriesApi, servicesApi, adminPrestationsApi, blogApi, adminAvisApi, adminSupportApi, usersApi, adminApi, adminRolesApi, adminParametresApi, adminJournalApi, AdminRole, JournalEntry, DashboardAdmin, Demande, Proposition, DevisItem, Mission, PublicArtisan, PublicArtisanProfil, ArtisanCertification, ArtisanRealisation, Category, Prestation, TypeTarification, Parcours, BlogPost, PublicReview, AdminAvis, SupportTicket, ApiError } from "./api";
+import { dashboardApi, adminDemandesApi, artisansApi, adminArtisansApi, categoriesApi, servicesApi, adminPrestationsApi, blogApi, adminAvisApi, adminSupportApi, usersApi, adminApi, adminRolesApi, adminParametresApi, adminJournalApi, adminPaiementsApi, paiementsApi, AdminRole, JournalEntry, Paiement, DashboardAdmin, Demande, Proposition, DevisItem, Mission, PublicArtisan, PublicArtisanProfil, ArtisanCertification, ArtisanRealisation, Category, Prestation, TypeTarification, Parcours, BlogPost, PublicReview, AdminAvis, SupportTicket, ApiError } from "./api";
 import { LoadingState, EmptyState, ErrorState, ApiWarning, StatusBadge, relativeTime, useFetch } from "./ui-components";
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1052,15 +1052,81 @@ function AdminRequestsPage() {
 
 // 5. PAIEMENTS ADMIN
 function AdminPaymentsPage() {
+  const { data: comRes, loading, error, refetch } = useFetch(() => adminPaiementsApi.commissions(), []);
+  const commissions = comRes?.data ?? null;
+
+  const [payId, setPayId] = useState("");
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [payment, setPayment] = useState<Paiement | null>(null);
+  const [refunding, setRefunding] = useState(false);
+
+  const lookup = async () => {
+    if (!payId.trim()) return;
+    setLookupLoading(true);
+    try {
+      const res = await paiementsApi.getOne(payId.trim());
+      setPayment(res.data);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Paiement introuvable");
+      setPayment(null);
+    } finally { setLookupLoading(false); }
+  };
+
+  // Un admin peut rembourser un paiement sans restriction.
+  const refund = async () => {
+    if (!payment) return;
+    setRefunding(true);
+    try {
+      const res = await paiementsApi.rembourser(payment.id_paiement);
+      setPayment(res.data);
+      toast.success("Paiement remboursé");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible de rembourser");
+    } finally { setRefunding(false); }
+  };
+
   return (
-    <div className="max-w-6xl mx-auto space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="font-display font-black text-xl text-[#242421]">Paiements & Commissions</h1>
-      </div>
-      <div className="bg-white rounded-xl p-10 shadow-sm border border-[#242421]/5 text-center">
-        <Wallet className="w-8 h-8 text-[#5a5a57] mx-auto mb-3" />
-        <p className="font-semibold text-[#242421] mb-1">Fonctionnalité bientôt disponible</p>
-        <p className="text-sm text-[#5a5a57] max-w-md mx-auto">Le module Paiements n'est pas encore implémenté côté API (aucune route de transaction/commission).</p>
+    <div className="max-w-4xl mx-auto space-y-4">
+      <h1 className="font-display font-black text-xl text-[#242421]">Paiements & Commissions</h1>
+
+      {loading && <LoadingState label="Chargement des commissions..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger les commissions" />}
+
+      {!loading && !error && commissions && (
+        <div className="grid sm:grid-cols-2 gap-4">
+          <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5">
+            <p className="text-xs font-semibold text-[#5a5a57] uppercase tracking-wide mb-2">Total des transactions</p>
+            <p className="font-display font-black text-2xl text-[#242421]">{commissions.total_transactions.toLocaleString("fr-FR")}</p>
+          </div>
+          <div className="bg-[#386f21] rounded-xl p-5 text-white">
+            <p className="text-xs font-semibold text-white/70 uppercase tracking-wide mb-2">Commissions perçues</p>
+            <p className="font-display font-black text-2xl">{commissions.total_commissions.toLocaleString("fr-FR")} FCFA</p>
+          </div>
+        </div>
+      )}
+
+      <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-3">
+        <h2 className="font-bold text-[#242421] text-sm">Consulter / rembourser un paiement</h2>
+        <div className="flex gap-2">
+          <input value={payId} onChange={(e) => setPayId(e.target.value)} placeholder="ID du paiement..." className="flex-1 border border-[#242421]/12 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#386e69]" />
+          <button onClick={lookup} disabled={!payId.trim() || lookupLoading} className="bg-[#242421] hover:bg-[#242421]/90 text-white font-semibold px-4 py-2 rounded-lg text-sm disabled:opacity-50 flex items-center gap-1.5 shrink-0">
+            {lookupLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Consulter"}
+          </button>
+        </div>
+        {payment && (
+          <div className="bg-[#f8f9f4] rounded-xl p-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-[#242421] text-lg">{payment.montant.toLocaleString("fr-FR")} FCFA</span>
+              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[#e9eae5] text-[#5a5a57]">{payment.statut}</span>
+            </div>
+            <p className="text-xs text-[#5a5a57]">Type : {payment.type} · Méthode : {payment.methode}</p>
+            {payment.statut === "reussi" && (
+              <button onClick={refund} disabled={refunding} className="mt-2 text-xs font-semibold text-red-600 hover:underline disabled:opacity-50 flex items-center gap-1">
+                {refunding && <Loader2 className="w-3 h-3 animate-spin" />} Rembourser ce paiement
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

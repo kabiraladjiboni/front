@@ -24,7 +24,7 @@ import { ArtisanSpace } from "./ArtisanSpace";
 import { PartnerSpace } from "./PartnerSpace";
 import { AdminSpace } from "./AdminSpace";
 import { ClientSpace } from "./ClientSpace";
-import { authApi, tokenStore, userStore, ApiError, categoriesApi, artisansApi, prestationsApi, blogApi, Category, PublicArtisan, PublicArtisanProfil, ProfilCertification, ProfilRealisation, ProfilBadge, Prestation, PublicReview, BlogPost } from "./api";
+import { authApi, tokenStore, userStore, ApiError, categoriesApi, artisansApi, prestationsApi, blogApi, searchApi, conversationsApi, favorisApi, Category, PublicArtisan, PublicArtisanProfil, ProfilCertification, ProfilRealisation, ProfilBadge, Prestation, PublicReview, BlogPost, SearchResults } from "./api";
 import { useFetch, LoadingState, ErrorState, EmptyState } from "./ui-components";
 import { AppContext, useAppStoreRoot } from "./useAppStore";
 import { ModalRenderer } from "./modals";
@@ -278,7 +278,97 @@ const SPACE_PAGE_BY_ROLE: Record<string, Page> = {
   administrateur: "admin-space",
 };
 
-function Header({ page, setPage, setServiceCategoryId, openModal }: { page: Page; setPage: (p: Page) => void; setServiceCategoryId?: (id: string | null) => void; openModal: OpenModal }) {
+// GET /search — recherche unifiée (catégories, prestations, artisans) exposée
+// dans la nav principale, avec résultats en direct sous forme de menu déroulant.
+function GlobalSearch({ setPage, setServiceCategoryId, setProfileId }: {
+  setPage: (p: Page) => void; setServiceCategoryId?: (id: string | null) => void; setProfileId?: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<SearchResults | null>(null);
+  const [loading, setLoading] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onClickOutside = (e: MouseEvent) => { if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", onClickOutside);
+    return () => document.removeEventListener("mousedown", onClickOutside);
+  }, []);
+
+  useEffect(() => {
+    if (q.trim().length < 2) { setResults(null); return; }
+    setLoading(true);
+    const timeout = setTimeout(() => {
+      searchApi.search(q.trim(), undefined, 5)
+        .then((res) => setResults(res.data))
+        .catch(() => setResults(null))
+        .finally(() => setLoading(false));
+    }, 300);
+    return () => clearTimeout(timeout);
+  }, [q]);
+
+  const close = () => { setOpen(false); setQ(""); setResults(null); };
+  const goCategory = (id: string) => { setServiceCategoryId?.(id); setPage("services"); close(); };
+  const goPrestation = (idCategorie: string) => { setServiceCategoryId?.(idCategorie); setPage("services"); close(); };
+  const goArtisan = (id: string) => { setProfileId?.(id); setPage("profile"); close(); };
+
+  const hasResults = results && ((results.categories?.length ?? 0) + (results.prestations?.length ?? 0) + (results.artisans?.length ?? 0) > 0);
+
+  return (
+    <div ref={boxRef} className="relative ml-1">
+      <button onClick={() => setOpen((o) => !o)} className={`p-2 rounded-lg transition-all ${open ? "bg-white/10 text-white" : "text-white/75 hover:text-white hover:bg-white/5"}`} title="Rechercher">
+        <Search className="w-4 h-4" />
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-[#242421]/8 overflow-hidden z-50">
+          <div className="flex items-center gap-2 px-3.5 py-3 border-b border-[#242421]/8">
+            <Search className="w-4 h-4 text-[#5a5a57] shrink-0" />
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Catégorie, prestation, artisan..." className="flex-1 bg-transparent text-sm text-[#242421] outline-none" />
+            {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5a5a57]" />}
+          </div>
+          <div className="max-h-80 overflow-y-auto">
+            {q.trim().length < 2 && <p className="text-xs text-[#5a5a57] px-3.5 py-4 text-center">Tapez au moins 2 caractères...</p>}
+            {q.trim().length >= 2 && !loading && !hasResults && <p className="text-xs text-[#5a5a57] px-3.5 py-4 text-center">Aucun résultat pour "{q}"</p>}
+
+            {results?.categories && results.categories.length > 0 && (
+              <div className="py-1.5">
+                <p className="px-3.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#5a5a57]">Catégories</p>
+                {results.categories.map((c) => (
+                  <button key={c.id_categorie} onClick={() => goCategory(c.id_categorie)} className="w-full text-left px-3.5 py-2 hover:bg-[#f8f9f4] flex items-center gap-2.5">
+                    <Tag className="w-3.5 h-3.5 text-[#386f21] shrink-0" /><span className="text-sm text-[#242421] font-medium truncate">{c.nom}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {results?.prestations && results.prestations.length > 0 && (
+              <div className="py-1.5 border-t border-[#242421]/5">
+                <p className="px-3.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#5a5a57]">Prestations</p>
+                {results.prestations.map((p) => (
+                  <button key={p.id_prestation} onClick={() => goPrestation(p.id_categorie)} className="w-full text-left px-3.5 py-2 hover:bg-[#f8f9f4] flex items-center gap-2.5">
+                    <Wrench className="w-3.5 h-3.5 text-[#386e69] shrink-0" /><span className="text-sm text-[#242421] font-medium truncate">{p.nom}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {results?.artisans && results.artisans.length > 0 && (
+              <div className="py-1.5 border-t border-[#242421]/5">
+                <p className="px-3.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#5a5a57]">Artisans</p>
+                {results.artisans.map((a) => (
+                  <button key={a.id} onClick={() => goArtisan(a.id)} className="w-full text-left px-3.5 py-2 hover:bg-[#f8f9f4] flex items-center gap-2.5">
+                    <User className="w-3.5 h-3.5 text-[#5a5a57] shrink-0" /><span className="text-sm text-[#242421] font-medium truncate">{a.prenom} {a.nom}</span>
+                    {a.ville && <span className="text-xs text-[#5a5a57] shrink-0 ml-auto">{a.ville}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Header({ page, setPage, setServiceCategoryId, setProfileId, openModal }: { page: Page; setPage: (p: Page) => void; setServiceCategoryId?: (id: string | null) => void; setProfileId?: (id: string) => void; openModal: OpenModal }) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const store = useContext(AppContext);
@@ -321,6 +411,7 @@ function Header({ page, setPage, setServiceCategoryId, openModal }: { page: Page
                 {link.label}
               </a>
             ))}
+            <GlobalSearch setPage={setPage} setServiceCategoryId={setServiceCategoryId} setProfileId={setProfileId} />
           </nav>
           <div className="hidden lg:flex items-center gap-2">
             {currentUser ? (
@@ -1819,14 +1910,52 @@ function ArtisansPage({ setPage, setProfileId }: { setPage: (p: Page) => void; s
 
 // ─── PROFILE PAGE ─────────────────────────────────────────────────────────────
 
-function ProfilePage({ artisanId, setPage, openModal }: { artisanId: string; setPage: (p: Page) => void; openModal: OpenModal }) {
+function ProfilePage({ artisanId, setPage, setClientPage, openModal }: { artisanId: string; setPage: (p: Page) => void; setClientPage?: (p: ClientPage) => void; openModal: OpenModal }) {
   const [tab, setTab] = useState("presentation");
   const [liked, setLiked] = useState(false);
+  const [likeSaving, setLikeSaving] = useState(false);
+  const [contacting, setContacting] = useState(false);
+  const store = useContext(AppContext);
+  const currentUser = store?.currentUser;
+  const isClient = currentUser?.type_utilisateur === "client";
 
   const { data: artisanRes, loading: artisanLoading, error: artisanError, refetch: artisanRetry } = useFetch(
     () => artisansApi.getProfil(artisanId), [artisanId]);
   const { data: reviewsRes, loading: reviewsLoading } = useFetch(
     () => artisansApi.getReviews(artisanId), [artisanId]);
+  // GET /favoris — pour savoir si CET artisan est déjà en favoris (seulement utile côté client connecté)
+  useEffect(() => {
+    if (!isClient) return;
+    favorisApi.list().then((res) => setLiked(res.data.some((a) => a.id === artisanId))).catch(() => {});
+  }, [isClient, artisanId]);
+
+  const toggleLike = async () => {
+    if (!currentUser) { openModal("login"); return; }
+    if (!isClient) { toast.error("Seul un compte client peut ajouter des favoris"); return; }
+    setLikeSaving(true);
+    try {
+      if (liked) { await favorisApi.remove(artisanId); toast.success("Retiré des favoris"); }
+      else { await favorisApi.add(artisanId); toast.success("Ajouté aux favoris"); }
+      setLiked(!liked);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur — réessayez");
+    } finally { setLikeSaving(false); }
+  };
+
+  // POST /conversations — idempotent : si la conversation existe déjà, elle est renvoyée.
+  const contact = async () => {
+    if (!currentUser) { openModal("login"); return; }
+    if (!isClient) { toast.error("Seul un compte client peut contacter un artisan"); return; }
+    setContacting(true);
+    try {
+      await conversationsApi.create(artisanId);
+      toast.success("Conversation ouverte !");
+      setClientPage?.("messages");
+      setPage("client-space");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible de démarrer la conversation");
+    } finally { setContacting(false); }
+  };
 
   const currentArtisan: PublicArtisanProfil | null = artisanRes?.data || null;
   const realisations: ProfilRealisation[] = currentArtisan?.realisations || [];
@@ -1922,10 +2051,14 @@ function ProfilePage({ artisanId, setPage, openModal }: { artisanId: string; set
 
               {/* Actions block */}
               <div className="flex items-center gap-2 shrink-0">
-                <button onClick={() => setLiked(!liked)}
-                  className="w-11 h-11 bg-white/8 hover:bg-white/15 border border-white/15 rounded-xl flex items-center justify-center transition-all"
+                <button onClick={toggleLike} disabled={likeSaving}
+                  className="w-11 h-11 bg-white/8 hover:bg-white/15 border border-white/15 rounded-xl flex items-center justify-center transition-all disabled:opacity-50"
                   title="Ajouter aux favoris">
-                  <Heart className={`w-5 h-5 ${liked ? "fill-red-400 text-red-400" : "text-white/50"}`} />
+                  {likeSaving ? <Loader2 className="w-4 h-4 animate-spin text-white/50" /> : <Heart className={`w-5 h-5 ${liked ? "fill-red-400 text-red-400" : "text-white/50"}`} />}
+                </button>
+                <button onClick={contact} disabled={contacting}
+                  className="bg-white/10 hover:bg-white/18 border border-white/15 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition-all flex items-center gap-2 disabled:opacity-50">
+                  {contacting ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />} Contacter
                 </button>
                 <button onClick={() => openModal("post-request")}
                   className="bg-[#b6f022] hover:bg-[#aadf3a] active:scale-95 text-[#242421] font-black px-5 py-2.5 rounded-xl text-sm transition-all flex items-center gap-2 shadow-lg shadow-[#b6f022]/20">
@@ -3120,6 +3253,9 @@ export default function App() {
   const initialLocation = useRef(parseLocation()).current;
   const [page, setPage] = useState<Page>(initialLocation.page);
   const [profileId, setProfileId] = useState<string>(initialLocation.profileId);
+  // Permet à ProfilePage ("Contacter") d'ouvrir directement l'onglet Messages
+  // de l'espace client après avoir créé une conversation.
+  const [pendingClientPage, setPendingClientPage] = useState<ClientPage | undefined>(undefined);
   const [serviceCategoryId, setServiceCategoryId] = useState<string | null>(initialLocation.serviceCategoryId);
   const [modal, setModal] = useState<{ type: ModalType; data?: { artisan?: Artisan; onNavigate?: (page: Page) => void; prefillCategoryId?: string; prefillPrestationIds?: string[] } } | null>(null);
   const isSyncingFromHistory = useRef(false);
@@ -3190,19 +3326,19 @@ export default function App() {
           * { scrollbar-width: thin; scrollbar-color: rgba(36,36,33,0.18) transparent; }
         `}</style>
 
-        {!isDashboard && <Header page={page} setPage={setPage} setServiceCategoryId={setServiceCategoryId} openModal={openModal} />}
+        {!isDashboard && <Header page={page} setPage={setPage} setServiceCategoryId={setServiceCategoryId} setProfileId={setProfileId} openModal={openModal} />}
 
         <main>
           {page === "home" && <HomePage setPage={setPage} setProfileId={setProfileId} setServiceCategoryId={setServiceCategoryId} openModal={openModal} />}
           {page === "services" && <ServicesPage setPage={setPage} initialCategoryId={serviceCategoryId} openModal={openModal} />}
           {page === "artisans" && <ArtisansPage setPage={setPage} setProfileId={setProfileId} />}
-          {page === "profile" && <ProfilePage artisanId={profileId} setPage={setPage} openModal={openModal} />}
+          {page === "profile" && <ProfilePage artisanId={profileId} setPage={setPage} setClientPage={setPendingClientPage} openModal={openModal} />}
           {page === "abonnements" && <AbonnementsPage setPage={setPage} openModal={openModal} />}
           {page === "blog" && <BlogPage setPage={setPage} />}
           {page === "aide" && <AidePage setPage={setPage} openModal={openModal} />}
-          {page === "client-space" && <ClientSpace setPage={setPage} openModal={openModal} />}
+          {page === "client-space" && <ClientSpace setPage={setPage} openModal={openModal} initialClientPage={pendingClientPage} />}
           {page === "artisan-space" && <ArtisanSpace setPage={setPage} openModal={openModal} />}
-          {page === "partner-space" && <PartnerSpace setPage={setPage} />}
+          {page === "partner-space" && <PartnerSpace setPage={setPage} openModal={openModal} />}
           {page === "admin-space" && <AdminSpace setPage={setPage} />}
           {page === "admin-placeholder" && <AdminPlaceholder setPage={setPage} />}
         </main>

@@ -14,7 +14,7 @@ import {
   inputBase, inputNormal, inputError, FieldError, FormInput, FormTextarea,
   PrimaryBtn, Checkbox, Toggle, StepBar, SuccessView, StarInput, resolveCategoryIcon,
 } from "./shared";
-import { authApi, ApiError, demandesApi, prestationsApi, contactApi, categoriesApi, artisansApi, missionsApi, Category, Prestation, PrixEstimation } from "./api";
+import { authApi, ApiError, demandesApi, prestationsApi, contactApi, categoriesApi, artisansApi, missionsApi, abonnementsApi, Category, Prestation, PrixEstimation } from "./api";
 import { AppContext } from "./useAppStore";
 
 // ─── MODAL BASE ──────────────────────────────────────────────────────────────
@@ -2328,28 +2328,71 @@ export function PremiumPaymentModal({ onClose }: { onClose: () => void }) {
     { Icon: Shield, text: "Garantie de paiement renforcée" },
   ];
 
-  // Le module Paiement/Abonnements n'a aucune route backend implémentée :
-  // aucun abonnement Premium payant n'est activable aujourd'hui. On affiche
-  // les avantages (contenu marketing) mais on masque le formulaire de
-  // paiement plutôt que de simuler une souscription qui ne serait jamais
-  // réellement activée.
+  const [offre, setOffre] = useState<"mensuel" | "annuel">("mensuel");
+  const [methode, setMethode] = useState<"mtn" | "moov" | "carte">("mtn");
+  const [loading, setLoading] = useState(false);
+
+  // POST /abonnements — initie un paiement FedaPay et renvoie un checkout_url
+  // à ouvrir pour finaliser le paiement ; l'abonnement s'active à la confirmation.
+  const subscribe = async () => {
+    setLoading(true);
+    try {
+      const res = await abonnementsApi.souscrire(offre, methode);
+      if (res.paiement?.checkout_url) {
+        toast.success("Redirection vers le paiement...");
+        window.open(res.paiement.checkout_url, "_blank");
+      } else {
+        toast.success("Abonnement souscrit !");
+      }
+      onClose();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible de souscrire à l'offre Premium");
+    } finally { setLoading(false); }
+  };
+
   return (
     <ModalBase onClose={onClose} wide>
       <ModalHeader title="Passer à Premium" subtitle="Développez votre activité avec BeninArtisan Premium" onClose={onClose} />
       <div className="px-6 pb-6 space-y-5">
         <div className="bg-[#f8f9f4] rounded-2xl p-4 space-y-2.5 border border-[#e9eae5]">
-          <p className="text-xs font-bold uppercase tracking-wider text-[#5a5a57] mb-3">Ce que proposera Premium</p>
+          <p className="text-xs font-bold uppercase tracking-wider text-[#5a5a57] mb-3">Ce que propose Premium</p>
           {FEATURES.map(({ Icon, text }) => (
             <div key={text} className="flex items-center gap-3 text-xs text-[#242421]">
               <Icon className="w-3.5 h-3.5 text-[#6db916] shrink-0" />{text}
             </div>
           ))}
         </div>
-        <UnavailableView
-          title="Premium bientôt disponible"
-          message="Les abonnements payants et le paiement en ligne ne sont pas encore activés sur la plateforme. Revenez bientôt pour souscrire."
-          onClose={onClose}
-        />
+
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-[#5a5a57] mb-2">Formule</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={() => setOffre("mensuel")} className={`p-3 rounded-xl border-2 text-left transition-all ${offre === "mensuel" ? "border-[#b6f022] bg-[#b6f022]/10" : "border-[#e9eae5]"}`}>
+              <p className="font-bold text-sm text-[#242421]">Mensuel</p>
+              <p className="text-xs text-[#5a5a57]">4 990 F/mois</p>
+            </button>
+            <button onClick={() => setOffre("annuel")} className={`p-3 rounded-xl border-2 text-left transition-all relative ${offre === "annuel" ? "border-[#b6f022] bg-[#b6f022]/10" : "border-[#e9eae5]"}`}>
+              <span className="absolute -top-2 right-2 bg-[#6db916] text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">-25%</span>
+              <p className="font-bold text-sm text-[#242421]">Annuel</p>
+              <p className="text-xs text-[#5a5a57]">44 900 F/an</p>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wider text-[#5a5a57] mb-2">Moyen de paiement</p>
+          <div className="grid grid-cols-3 gap-2">
+            {([["mtn", "MTN MoMo"], ["moov", "Moov Money"], ["carte", "Carte"]] as const).map(([val, label]) => (
+              <button key={val} onClick={() => setMethode(val)} className={`p-2.5 rounded-xl border-2 text-xs font-semibold transition-all ${methode === val ? "border-[#b6f022] bg-[#b6f022]/10 text-[#242421]" : "border-[#e9eae5] text-[#5a5a57]"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button onClick={subscribe} disabled={loading}
+          className="w-full bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-black py-3.5 rounded-xl text-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />} Souscrire — {offre === "mensuel" ? "4 990 F/mois" : "44 900 F/an"}
+        </button>
       </div>
     </ModalBase>
   );

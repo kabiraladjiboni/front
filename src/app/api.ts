@@ -178,6 +178,8 @@ export interface PublicReview {
   date_avis: string | null;
   created_at: string;
   client?: { nom: string | null; prenom: string | null } | null;
+  // POST /avis/{avis}/reponse — réponse publique de l'artisan à cet avis, si déjà répondu.
+  reponse?: string | null;
 }
 
 // ─── Blog ─────────────────────────────────────────────────────────────────────
@@ -352,6 +354,8 @@ export interface SupportTicket {
   sujet: string;
   message: string;
   statut: "non_lu" | "lu" | "traite";
+  // GET /contact/me — réponse de l'équipe support, si déjà traité.
+  reponse?: string | null;
   created_at: string;
 }
 

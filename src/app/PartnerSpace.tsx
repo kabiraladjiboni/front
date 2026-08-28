@@ -1,16 +1,20 @@
-import React, { useState, useContext } from "react";
+import React, { useState, useContext, useEffect, useRef, useCallback } from "react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import {
-  AlertCircle, Archive, ArrowRight, BadgeCheck, Banknote, Bell, Boxes, Building2,
-  Camera, Check, CheckCircle, ChevronRight, Clock, Clock3, Eye, Factory,
-  FileCheck, FileText, Home, LayoutDashboard, LifeBuoy, LogOut, Mail, MapPin,
-  MapPinned, Menu, MessageSquare, Package, PackageCheck, Phone, Receipt,
-  Settings, TrendingUp, Upload, User, X, XCircle,
+  AlertCircle, ArrowRight, BadgeCheck, Bell, Boxes, Building2,
+  Check, CheckCircle, ChevronLeft, ChevronRight, Clock3, Eye, Factory,
+  FileCheck, LayoutDashboard, LifeBuoy, Loader2, LogOut, Mail, MapPin,
+  MapPinned, Menu, MessageSquare, Package, PackageCheck, Phone, Plus, Receipt,
+  Send, Settings, Upload, User, X, XCircle,
 } from "lucide-react";
-import { Page } from "./shared";
+import { Page, OpenModal, FormInput, FormTextarea } from "./shared";
 import { AppContext } from "./useAppStore";
+import {
+  partenairesApi, equipementsApi,
+  Partenaire, EquipementDevis, ApiError,
+} from "./api";
+import { LoadingState, ApiWarning, useFetch } from "./ui-components";
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // PARTNER SPACE — SOCIÉTÉ PARTENAIRE
@@ -18,55 +22,21 @@ import { AppContext } from "./useAppStore";
 
 type PartnerPage = "dashboard" | "equipment-requests" | "partner-quotes" | "deliveries" | "partner-profile" | "partner-docs" | "partner-messages";
 
-const PARTNER_USER = {
-  name: "SOTRABAT SARL", contact: "Aristide Toviho", email: "contact@sotrabat.bj",
-  phone: "+229 21 30 45 67", zone: "Cotonou · Porto-Novo · Abomey-Calavi",
-  types: ["Matériaux de construction", "Outillage professionnel", "Équipements sanitaires"],
-  since: "2023", status: "valide",
-};
-
-const PARTNER_EQ_REQUESTS = [
-  { id: "EQ-001", artisan: "Koffi Mensah", metier: "Plomberie", equipment: "Kit robinetterie professionnelle", qty: 3, zone: "Cadjehoun, Cotonou", deadline: "7 juil. 2025", status: "nouveau", mission: "DEM-0142" },
-  { id: "EQ-002", artisan: "Sylvain Dossou", metier: "Peinture", equipment: "Peinture façade 20L (x5)", qty: 5, zone: "Porto-Novo", deadline: "10 juil. 2025", status: "devis_envoye", mission: "DEM-0138" },
-  { id: "EQ-003", artisan: "Francis Adande", metier: "Électricité", equipment: "Câble 2.5mm² 100m + disjoncteurs", qty: 2, zone: "Akpakpa, Cotonou", deadline: "8 juil. 2025", status: "valide", mission: "DEM-0135" },
-  { id: "EQ-004", artisan: "Marc Kouton", metier: "Carrelage", equipment: "Colle carrelage 25kg (x10)", qty: 10, zone: "Abomey-Calavi", deadline: "12 juil. 2025", status: "livre", mission: "DEM-0130" },
-  { id: "EQ-005", artisan: "Amidou Traoré", metier: "Électricité", equipment: "Tableau électrique + accessoires", qty: 1, zone: "Fidjrossè, Cotonou", deadline: "15 juil. 2025", status: "refuse", mission: "DEM-0128" },
-];
-
-const PARTNER_QUOTES_DATA = [
-  { id: "PQ-001", reqId: "EQ-001", artisan: "Koffi Mensah", equipment: "Kit robinetterie professionnelle", amount: 45000, delay: "2 jours", conditions: "Livraison sur site incluse", validUntil: "12 juil.", status: "en_attente" },
-  { id: "PQ-002", reqId: "EQ-002", artisan: "Sylvain Dossou", equipment: "Peinture façade 20L (x5)", amount: 87500, delay: "3 jours", conditions: "Franco de port > 50 000 F", validUntil: "13 juil.", status: "valide" },
-  { id: "PQ-003", reqId: "EQ-003", artisan: "Francis Adande", equipment: "Câble + disjoncteurs", amount: 28000, delay: "1 jour", conditions: "Livraison sous 24h", validUntil: "10 juil.", status: "refuse" },
-  { id: "PQ-004", reqId: "EQ-004", artisan: "Marc Kouton", equipment: "Colle carrelage (x10)", amount: 62000, delay: "2 jours", conditions: "Paiement à la livraison", validUntil: "11 juil.", status: "paye" },
-];
-
-const PARTNER_DELIVERIES = [
-  { id: "LIV-001", quoteId: "PQ-002", artisan: "Sylvain Dossou", equipment: "Peinture façade 20L (x5)", amount: 87500, zone: "Porto-Novo", status: "en_livraison", steps: ["Devis validé", "Préparation commande", "En livraison", "Livré sur site", "Confirmé admin"] as const, currentStep: 2 },
-  { id: "LIV-002", quoteId: "PQ-004", artisan: "Marc Kouton", equipment: "Colle carrelage (x10)", amount: 62000, zone: "Abomey-Calavi", status: "confirme", steps: ["Devis validé", "Préparation commande", "En livraison", "Livré sur site", "Confirmé admin"] as const, currentStep: 4 },
-];
-
-const PARTNER_CHART = [
-  { mois: "Jan", ca: 120 }, { mois: "Fév", ca: 185 }, { mois: "Mar", ca: 145 },
-  { mois: "Avr", ca: 210 }, { mois: "Mai", ca: 178 }, { mois: "Juin", ca: 255 }, { mois: "Juil", ca: 95 },
-];
-
-// ─── Partner status badges ──
-function PEqBadge({ status }: { status: string }) {
-  const cfg: Record<string, [string, string]> = {
-    nouveau: ["Nouveau", "bg-[#b6f022]/20 text-[#386f21]"],
-    devis_envoye: ["Devis envoyé", "bg-yellow-100 text-yellow-800"],
-    valide: ["Validé", "bg-[#386e69]/15 text-[#386e69]"],
-    livre: ["Livré", "bg-[#242421]/8 text-[#5a5a57]"],
-    refuse: ["Refusé", "bg-red-50 text-red-600"],
+// ─── Devis status badge — statuts réels de EquipementDevis (envoye/valide/rejete) ──
+function DevisBadge({ status }: { status: EquipementDevis["statut"] }) {
+  const cfg: Record<EquipementDevis["statut"], [string, string]> = {
+    envoye: ["Envoyé", "bg-yellow-100 text-yellow-800"],
+    valide: ["Validé", "bg-[#b6f022]/20 text-[#386f21]"],
+    rejete: ["Rejeté", "bg-red-50 text-red-600"],
   };
   const [lbl, cls] = cfg[status] || [status, "bg-gray-100 text-gray-500"];
   return <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${cls}`}>{lbl}</span>;
 }
 
 // ─── Partner Layout ──
-const PARTNER_NAV: { id: PartnerPage | "_support" | "_logout"; label: string; Icon: React.ElementType; badge?: number }[] = [
+const PARTNER_NAV: { id: PartnerPage | "_support" | "_logout"; label: string; Icon: React.ElementType }[] = [
   { id: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
-  { id: "equipment-requests", label: "Demandes équipements", Icon: Boxes, badge: 1 },
+  { id: "equipment-requests", label: "Demandes équipements", Icon: Boxes },
   { id: "partner-quotes", label: "Devis envoyés", Icon: Receipt },
   { id: "deliveries", label: "Livraisons", Icon: PackageCheck },
   { id: "partner-messages", label: "Messages", Icon: MessageSquare },
@@ -74,20 +44,17 @@ const PARTNER_NAV: { id: PartnerPage | "_support" | "_logout"; label: string; Ic
   { id: "partner-profile", label: "Profil société", Icon: Building2 },
 ];
 
-function PartnerLayout({ partnerPage, setPartnerPage, setPage, children }: {
+function PartnerLayout({ partnerPage, setPartnerPage, setPage, openModal, societe, children }: {
   partnerPage: PartnerPage; setPartnerPage: (p: PartnerPage) => void;
-  setPage: (p: Page) => void; children: React.ReactNode;
+  setPage: (p: Page) => void; openModal: OpenModal; societe: Partenaire | null; children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const store = useContext(AppContext);
+  const companyName = societe?.raison_sociale || store?.currentUser?.prenom || "Société partenaire";
 
   const handleNav = (id: string) => {
-    // Avant ce correctif, la déconnexion ne vidait jamais la session
-    // (token/utilisateur en mémoire) : elle se contentait de ramener à
-    // l'accueil, qui affichait alors toujours "Mon tableau de bord" comme si
-    // l'utilisateur était encore connecté — exactement le bug remonté.
     if (id === "_logout") { store?.logout(); setPage("home"); toast.info("Déconnexion réussie"); return; }
-    if (id === "_support") { toast.info("Support ouvert"); return; }
+    if (id === "_support") { openModal("support"); return; }
     setPartnerPage(id as PartnerPage);
     setMobileOpen(false);
   };
@@ -108,21 +75,19 @@ function PartnerLayout({ partnerPage, setPartnerPage, setPage, children }: {
             <Factory className="w-5 h-5 text-[#b6f022]" />
           </div>
           <div className="min-w-0">
-            <p className="text-white font-bold text-sm truncate">{PARTNER_USER.name}</p>
+            <p className="text-white font-bold text-sm truncate">{companyName}</p>
             <p className="text-[#b6f022]/70 text-xs truncate">Société partenaire</p>
           </div>
         </div>
       </div>
       <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
-        {PARTNER_NAV.map(({ id, label, Icon, badge }) => {
+        {PARTNER_NAV.map(({ id, label, Icon }) => {
           const isActive = partnerPage === id;
           return (
             <button key={id} onClick={() => handleNav(id)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-medium ${isActive ? "bg-[#b6f022] text-[#242421]" : "text-white/55 hover:text-white hover:bg-white/6"}`}>
               <Icon className="w-4 h-4 shrink-0" />
               <span>{label}</span>
-              {badge && <span className="ml-auto w-5 h-5 bg-[#b6f022] text-[#242421] text-xs font-black rounded-full flex items-center justify-center"
-                style={isActive ? { backgroundColor: "#242421", color: "#b6f022" } : {}}>{badge}</span>}
             </button>
           );
         })}
@@ -212,205 +177,153 @@ function PartnerLayout({ partnerPage, setPartnerPage, setPage, children }: {
 }
 
 // ─── Partner Dashboard ──
-function PartnerDashboard({ setPartnerPage }: { setPartnerPage: (p: PartnerPage) => void }) {
+function PartnerDashboard({ setPartnerPage, societe }: { setPartnerPage: (p: PartnerPage) => void; societe: Partenaire | null }) {
+  const store = useContext(AppContext);
+  const companyName = societe?.raison_sociale || store?.currentUser?.prenom || "";
+  // GET /partenaires/me/devis — seule source de données réelle disponible :
+  // pas d'endpoint de "demandes reçues" ni de chiffre d'affaires mensuel côté
+  // partenaire, donc le dashboard est calculé à partir de l'historique des devis.
+  const { data: devisRes, loading, error, refetch } = useFetch(() => partenairesApi.mesDevis(), []);
+  const devis: EquipementDevis[] = devisRes?.data ?? [];
+
+  const enAttente = devis.filter((d) => d.statut === "envoye").length;
+  const valides = devis.filter((d) => d.statut === "valide").length;
+  const rejetes = devis.filter((d) => d.statut === "rejete").length;
+  const montantValide = devis.filter((d) => d.statut === "valide").reduce((s, d) => s + Number(d.montant || 0), 0);
+  const tauxValidation = devis.length ? Math.round((valides / devis.length) * 100) : 0;
+
   const kpis = [
-    { Icon: Boxes, label: "Demandes reçues", val: "24", sub: "+5 ce mois", col: "#b6f022" },
-    { Icon: Receipt, label: "Devis en attente", val: "3", sub: "À traiter", col: "#e2e221" },
-    { Icon: CheckCircle, label: "Devis validés", val: "18", sub: "Taux 75%", col: "#6db916" },
-    { Icon: PackageCheck, label: "Livraisons en cours", val: "2", sub: "Suivi actif", col: "#386e69" },
-    { Icon: Banknote, label: "CA juillet", val: "95 000 F", sub: "+12% vs juin", col: "#386f21" },
-    { Icon: TrendingUp, label: "Taux validation", val: "75%", sub: "Sur 24 devis", col: "#386e69" },
+    { Icon: Receipt, label: "Total devis envoyés", val: String(devis.length), col: "#b6f022" },
+    { Icon: Clock3, label: "En attente de réponse", val: String(enAttente), col: "#e2e221" },
+    { Icon: CheckCircle, label: "Devis validés", val: String(valides), col: "#6db916" },
+    { Icon: XCircle, label: "Devis rejetés", val: String(rejetes), col: "#e56565" },
+    { Icon: Package, label: "Montant validé", val: `${montantValide.toLocaleString("fr-FR")} F`, col: "#386f21" },
+    { Icon: BadgeCheck, label: "Taux de validation", val: `${tauxValidation}%`, col: "#386e69" },
   ];
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="font-display font-black text-2xl text-[#242421]">Bonjour, {PARTNER_USER.name}</h1>
+          <h1 className="font-display font-black text-2xl text-[#242421]">Bonjour{companyName ? `, ${companyName}` : ""}</h1>
           <p className="text-sm text-[#5a5a57] mt-0.5">Voici l{"'"}activité de votre espace partenaire</p>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-[#b6f022]/20 text-[#386f21]">
-            <BadgeCheck className="w-3.5 h-3.5" /> Partenaire validé
+        {societe?.statut_validation && (
+          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold ${societe.statut_validation === "valide" ? "bg-[#b6f022]/20 text-[#386f21]" : societe.statut_validation === "rejete" ? "bg-red-50 text-red-600" : "bg-yellow-100 text-yellow-800"}`}>
+            <BadgeCheck className="w-3.5 h-3.5" />
+            {societe.statut_validation === "valide" ? "Partenaire validé" : societe.statut_validation === "rejete" ? "Compte rejeté" : "Validation en attente"}
           </span>
-        </div>
+        )}
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        {kpis.map(({ Icon, label, val, sub, col }) => (
-          <div key={label} className="bg-white rounded-2xl p-4 shadow-sm">
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ backgroundColor: col + "20" }}>
-                <Icon className="w-4 h-4" style={{ color: col }} />
+      {loading && <LoadingState label="Chargement de votre activité..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger vos devis" />}
+
+      {!loading && !error && (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {kpis.map(({ Icon, label, val, col }) => (
+              <div key={label} className="bg-white rounded-2xl p-4 shadow-sm">
+                <div className="flex items-center gap-2 mb-2">
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ backgroundColor: col + "20" }}>
+                    <Icon className="w-4 h-4" style={{ color: col }} />
+                  </div>
+                  <p className="text-xs text-[#5a5a57] font-medium leading-tight">{label}</p>
+                </div>
+                <p className="font-display font-black text-2xl text-[#242421]">{val}</p>
               </div>
-              <p className="text-xs text-[#5a5a57] font-medium leading-tight">{label}</p>
-            </div>
-            <p className="font-display font-black text-2xl text-[#242421]">{val}</p>
-            <p className="text-xs text-[#5a5a57] mt-0.5">{sub}</p>
+            ))}
           </div>
-        ))}
-      </div>
 
-      {/* Revenue chart */}
-      <div className="bg-white rounded-2xl p-5 shadow-sm">
-        <p className="font-display font-bold text-[#242421] text-sm mb-4">Chiffre d{"'"}affaires mensuel (×1000 FCFA)</p>
-        <ResponsiveContainer width="100%" height={160}>
-          <BarChart data={PARTNER_CHART} barSize={28}>
-            <XAxis dataKey="mois" tick={{ fontSize: 11, fill: "#5a5a57" }} axisLine={false} tickLine={false} />
-            <YAxis tick={{ fontSize: 11, fill: "#5a5a57" }} axisLine={false} tickLine={false} />
-            <Tooltip formatter={(v: number) => [`${(v * 1000).toLocaleString()} F`, "CA"]} />
-            <Bar dataKey="ca" fill="#b6f022" radius={[6, 6, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
-
-      {/* Recent requests */}
-      <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#e9eae5]">
-          <p className="font-bold text-[#242421] text-sm">Dernières demandes</p>
-          <button onClick={() => setPartnerPage("equipment-requests")} className="text-xs text-[#386f21] font-bold hover:underline">Voir tout</button>
-        </div>
-        <div className="divide-y divide-[#e9eae5]">
-          {PARTNER_EQ_REQUESTS.slice(0, 3).map((r) => (
-            <div key={r.id} className="flex items-center gap-3 px-5 py-3">
-              <div className="w-9 h-9 rounded-xl bg-[#e9eae5] flex items-center justify-center shrink-0">
-                <Boxes className="w-4 h-4 text-[#5a5a57]" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-semibold text-[#242421] text-sm truncate">{r.equipment}</p>
-                <p className="text-xs text-[#5a5a57]">{r.artisan} · {r.zone}</p>
-              </div>
-              <PEqBadge status={r.status} />
+          {/* Recent quotes */}
+          <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#e9eae5]">
+              <p className="font-bold text-[#242421] text-sm">Derniers devis</p>
+              <button onClick={() => setPartnerPage("partner-quotes")} className="text-xs text-[#386f21] font-bold hover:underline">Voir tout</button>
             </div>
-          ))}
-        </div>
-      </div>
+            {devis.length === 0 ? (
+              <div className="px-5 py-10 text-center">
+                <Receipt className="w-8 h-8 text-[#242421]/15 mx-auto mb-2" />
+                <p className="text-sm text-[#5a5a57]">Aucun devis envoyé pour le moment</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#e9eae5]">
+                {devis.slice(0, 5).map((d) => (
+                  <div key={d.id_devis_equipement} className="flex items-center gap-3 px-5 py-3">
+                    <div className="w-9 h-9 rounded-xl bg-[#e9eae5] flex items-center justify-center shrink-0">
+                      <Receipt className="w-4 h-4 text-[#5a5a57]" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-[#242421] text-sm truncate">{d.montant.toLocaleString("fr-FR")} FCFA</p>
+                      <p className="text-xs text-[#5a5a57]">Envoyé le {new Date(d.date_envoi).toLocaleDateString("fr-FR")}</p>
+                    </div>
+                    <DevisBadge status={d.statut} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
 // ─── Partner Equipment Requests ──
+// ─── Partner Equipment Requests ──
+// Le backend n'expose aucune route de LISTE des demandes d'équipements côté
+// partenaire (seul l'admin a GET /admin/equipements). Le partenaire reçoit
+// l'identifiant d'une demande par notification, et peut y répondre par
+// POST /equipements/{id}/devis — c'est l'unique action disponible ici.
 function PartnerEquipmentRequests() {
-  const [filter, setFilter] = useState("all");
-  const [detail, setDetail] = useState<typeof PARTNER_EQ_REQUESTS[0] | null>(null);
+  const [equipementId, setEquipementId] = useState("");
+  const [montant, setMontant] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [lastResult, setLastResult] = useState<EquipementDevis | null>(null);
 
-  const filtered = PARTNER_EQ_REQUESTS.filter((r) => filter === "all" || r.status === filter);
+  const submit = async () => {
+    const id = equipementId.trim();
+    const amount = Number(montant);
+    if (!id || !amount || amount <= 0) return;
+    setSaving(true);
+    try {
+      const res = await equipementsApi.submitDevis(id, amount);
+      setLastResult(res.data);
+      toast.success("Devis envoyé !");
+      setEquipementId(""); setMontant("");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible d'envoyer ce devis — vérifiez l'ID de la demande");
+    } finally { setSaving(false); }
+  };
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div>
-          <h1 className="font-display font-black text-2xl text-[#242421]">Demandes d{"'"}équipements</h1>
-          <p className="text-sm text-[#5a5a57] mt-0.5">{PARTNER_EQ_REQUESTS.filter((r) => r.status === "nouveau").length} nouvelle(s) demande(s) à traiter</p>
-        </div>
+    <div className="space-y-5 max-w-xl">
+      <div>
+        <h1 className="font-display font-black text-2xl text-[#242421]">Demandes d{"'"}équipements</h1>
+        <p className="text-sm text-[#5a5a57] mt-0.5">Répondez à une demande en envoyant un devis</p>
       </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {[
-          { id: "all", label: "Toutes" }, { id: "nouveau", label: "Nouvelles" },
-          { id: "devis_envoye", label: "Devis envoyé" }, { id: "valide", label: "Validées" },
-          { id: "livre", label: "Livrées" }, { id: "refuse", label: "Refusées" },
-        ].map((s) => (
-          <button key={s.id} onClick={() => setFilter(s.id)}
-            className={`shrink-0 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${filter === s.id ? "bg-[#386e69] text-white" : "bg-white text-[#5a5a57] hover:bg-[#e9eae5]"}`}>
-            {s.label}
-          </button>
-        ))}
+      <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl p-3">
+        Le backend ne fournit pas encore de liste des demandes reçues — vous recevez l{"'"}identifiant de chaque demande par notification, à saisir ci-dessous pour y répondre.
       </div>
 
-      <div className="space-y-3">
-        {filtered.map((r) => (
-          <div key={r.id} className="bg-white rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow">
-            <div className="flex items-start gap-4">
-              <div className="w-11 h-11 rounded-xl bg-[#386e69]/10 flex items-center justify-center shrink-0">
-                <Boxes className="w-5 h-5 text-[#386e69]" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-start justify-between gap-2 flex-wrap">
-                  <div>
-                    <p className="font-bold text-[#242421] text-sm">{r.equipment}</p>
-                    <p className="text-xs text-[#5a5a57] mt-0.5">Artisan : {r.artisan} · {r.metier}</p>
-                  </div>
-                  <PEqBadge status={r.status} />
-                </div>
-                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {[
-                    { Icon: Package, label: "Quantité", val: `×${r.qty}` },
-                    { Icon: MapPin, label: "Zone", val: r.zone },
-                    { Icon: Clock, label: "Délai", val: r.deadline },
-                    { Icon: FileText, label: "Mission", val: r.mission },
-                  ].map(({ Icon, label, val }) => (
-                    <div key={label} className="bg-[#f8f9f4] rounded-xl p-2">
-                      <div className="flex items-center gap-1 mb-0.5">
-                        <Icon className="w-3 h-3 text-[#5a5a57]" />
-                        <span className="text-[10px] text-[#5a5a57] font-semibold uppercase tracking-wide">{label}</span>
-                      </div>
-                      <p className="text-xs font-bold text-[#242421] truncate">{val}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-            {(r.status === "nouveau" || r.status === "devis_envoye") && (
-              <div className="mt-4 flex gap-2 flex-wrap border-t border-[#e9eae5] pt-3">
-                <button onClick={() => setDetail(r)}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#e9eae5] hover:bg-[#dfe0da] text-[#242421] text-sm font-semibold transition-all">
-                  <Eye className="w-4 h-4" /> Détail
-                </button>
-                {r.status === "nouveau" && (
-                  <>
-                    <button onClick={() => toast.success("Devis créé")}
-                      className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#386e69] hover:bg-[#2d5a56] text-white text-sm font-bold transition-all">
-                      <Receipt className="w-4 h-4" /> Envoyer un devis
-                    </button>
-                    <button onClick={() => toast.error("Demande refusée")}
-                      className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-red-200 text-red-500 text-sm font-semibold hover:bg-red-50 transition-all">
-                      <XCircle className="w-4 h-4" /> Refuser
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
+      <div className="bg-white rounded-2xl p-5 shadow-sm space-y-4">
+        <h2 className="font-bold text-[#242421] text-sm">Envoyer un devis</h2>
+        <FormInput label="ID de la demande d'équipement" value={equipementId} onChange={(e) => setEquipementId(e.target.value)} placeholder="ex : 3f9a2e1c-..." />
+        <FormInput label="Montant proposé (FCFA)" type="number" value={montant} onChange={(e) => setMontant(e.target.value)} placeholder="ex : 45000" />
+        <button onClick={submit} disabled={!equipementId.trim() || !montant || saving}
+          className="w-full flex items-center justify-center gap-2 bg-[#386e69] hover:bg-[#2d5a56] text-white font-bold py-3 rounded-xl text-sm transition-all disabled:opacity-50">
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Receipt className="w-4 h-4" />} Envoyer le devis
+        </button>
+      </div>
+
+      {lastResult && (
+        <div className="bg-white rounded-2xl p-5 shadow-sm flex items-center justify-between">
+          <div>
+            <p className="font-bold text-[#242421] text-sm">{lastResult.montant.toLocaleString("fr-FR")} FCFA</p>
+            <p className="text-xs text-[#5a5a57] mt-0.5">Envoyé le {new Date(lastResult.date_envoi).toLocaleDateString("fr-FR")}</p>
           </div>
-        ))}
-        {filtered.length === 0 && (
-          <div className="text-center py-12 bg-white rounded-2xl">
-            <Boxes className="w-10 h-10 text-[#242421]/20 mx-auto mb-3" />
-            <p className="text-[#5a5a57] font-medium">Aucune demande dans cette catégorie</p>
-          </div>
-        )}
-      </div>
-
-      {detail && (
-        <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="absolute inset-0 bg-[#242421]/60 backdrop-blur-sm" onClick={() => setDetail(null)} />
-          <motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }}
-            className="relative bg-white w-full sm:max-w-lg rounded-t-[2rem] sm:rounded-[2rem] shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between p-5 border-b border-[#e9eae5]">
-              <h2 className="font-display font-black text-xl text-[#242421]">Détail demande</h2>
-              <button onClick={() => setDetail(null)}><X className="w-5 h-5" /></button>
-            </div>
-            <div className="p-5 space-y-4">
-              {[
-                { label: "Référence", val: detail.id },
-                { label: "Artisan", val: `${detail.artisan} (${detail.metier})` },
-                { label: "Équipement", val: detail.equipment },
-                { label: "Quantité", val: `×${detail.qty}` },
-                { label: "Zone de livraison", val: detail.zone },
-                { label: "Délai requis", val: detail.deadline },
-                { label: "Mission associée", val: detail.mission },
-              ].map(({ label, val }) => (
-                <div key={label} className="flex gap-4 text-sm border-b border-[#e9eae5] pb-3 last:border-0 last:pb-0">
-                  <span className="text-[#5a5a57] w-36 shrink-0 font-semibold">{label}</span>
-                  <span className="text-[#242421] font-bold">{val}</span>
-                </div>
-              ))}
-              <button onClick={() => { toast.success("Devis créé"); setDetail(null); }}
-                className="w-full bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold py-3 rounded-xl text-sm transition-all flex items-center justify-center gap-2">
-                <Receipt className="w-4 h-4" /> Créer le devis
-              </button>
-            </div>
-          </motion.div>
+          <DevisBadge status={lastResult.statut} />
         </div>
       )}
     </div>
@@ -419,26 +332,31 @@ function PartnerEquipmentRequests() {
 
 // ─── Partner Quotes ──
 function PartnerQuotesPage() {
-  const statusCfg: Record<string, { label: string; cls: string; Icon: React.ElementType }> = {
-    en_attente: { label: "En attente", cls: "bg-yellow-100 text-yellow-800", Icon: Clock3 },
-    valide: { label: "Validé", cls: "bg-[#b6f022]/20 text-[#386f21]", Icon: CheckCircle },
-    refuse: { label: "Refusé", cls: "bg-red-50 text-red-600", Icon: XCircle },
-    paye: { label: "Payé", cls: "bg-[#386e69]/15 text-[#386e69]", Icon: BadgeCheck },
-    expire: { label: "Expiré", cls: "bg-[#242421]/8 text-[#5a5a57]", Icon: Archive },
-  };
+  const { data: devisRes, loading, error, refetch } = useFetch(() => partenairesApi.mesDevis(), []);
+  const devis: EquipementDevis[] = devisRes?.data ?? [];
+  const enAttente = devis.filter((d) => d.statut === "envoye").length;
 
   return (
     <div className="space-y-5">
       <div>
         <h1 className="font-display font-black text-2xl text-[#242421]">Devis envoyés</h1>
-        <p className="text-sm text-[#5a5a57] mt-0.5">{PARTNER_QUOTES_DATA.filter((q) => q.status === "en_attente").length} devis en attente de validation</p>
+        <p className="text-sm text-[#5a5a57] mt-0.5">{enAttente} devis en attente de réponse</p>
       </div>
 
-      <div className="space-y-3">
-        {PARTNER_QUOTES_DATA.map((q) => {
-          const sc = statusCfg[q.status];
-          return (
-            <div key={q.id} className="bg-white rounded-2xl p-5 shadow-sm">
+      {loading && <LoadingState label="Chargement de vos devis..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger vos devis" />}
+
+      {!loading && !error && devis.length === 0 && (
+        <div className="bg-white rounded-2xl p-12 text-center shadow-sm">
+          <Receipt className="w-10 h-10 text-[#242421]/15 mx-auto mb-3" />
+          <p className="text-[#5a5a57] font-medium">Aucun devis envoyé pour le moment</p>
+        </div>
+      )}
+
+      {!loading && !error && devis.length > 0 && (
+        <div className="space-y-3">
+          {devis.map((d) => (
+            <div key={d.id_devis_equipement} className="bg-white rounded-2xl p-5 shadow-sm">
               <div className="flex items-start gap-4">
                 <div className="w-11 h-11 rounded-xl bg-[#e9eae5] flex items-center justify-center shrink-0">
                   <Receipt className="w-5 h-5 text-[#5a5a57]" />
@@ -446,117 +364,111 @@ function PartnerQuotesPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-start justify-between gap-2 flex-wrap">
                     <div>
-                      <p className="font-bold text-[#242421] text-sm">{q.equipment}</p>
-                      <p className="text-xs text-[#5a5a57] mt-0.5">Pour : {q.artisan} · Réf. {q.id}</p>
+                      <p className="font-bold text-[#242421] text-sm">Réf. {d.id_devis_equipement.slice(0, 8)}</p>
+                      <p className="text-xs text-[#5a5a57] mt-0.5">Envoyé le {new Date(d.date_envoi).toLocaleDateString("fr-FR")}</p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${sc.cls}`}>
-                        <sc.Icon className="w-3 h-3" />{sc.label}
-                      </span>
-                      <span className="font-display font-black text-[#242421] text-lg">{q.amount.toLocaleString()} F</span>
+                      <DevisBadge status={d.statut} />
+                      <span className="font-display font-black text-[#242421] text-lg">{d.montant.toLocaleString("fr-FR")} F</span>
                     </div>
                   </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <div className="bg-[#f8f9f4] rounded-xl p-2.5">
-                      <p className="text-[10px] text-[#5a5a57] font-semibold uppercase tracking-wide">Délai livraison</p>
-                      <p className="font-bold text-[#242421] text-sm">{q.delay}</p>
-                    </div>
-                    <div className="bg-[#f8f9f4] rounded-xl p-2.5">
-                      <p className="text-[10px] text-[#5a5a57] font-semibold uppercase tracking-wide">Valide jusqu{"'"}au</p>
-                      <p className="font-bold text-[#242421] text-sm">{q.validUntil}</p>
-                    </div>
-                  </div>
-                  <p className="text-xs text-[#5a5a57] mt-2 italic">{q.conditions}</p>
+                  {d.date_validation && (
+                    <p className="text-xs text-[#5a5a57] mt-2">Répondu le {new Date(d.date_validation).toLocaleDateString("fr-FR")}</p>
+                  )}
                 </div>
               </div>
-              {q.status === "valide" && (
-                <div className="mt-3 pt-3 border-t border-[#e9eae5] flex gap-2">
-                  <button onClick={() => toast.success("Livraison démarrée")}
-                    className="flex items-center gap-1.5 px-4 py-2.5 bg-[#386e69] hover:bg-[#2d5a56] text-white font-bold rounded-xl text-sm transition-all">
-                    <PackageCheck className="w-4 h-4" /> Démarrer la livraison
-                  </button>
-                </div>
-              )}
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 // ─── Partner Deliveries ──
 function PartnerDeliveriesPage() {
+  // Pas de route backend dédiée au suivi logistique côté partenaire (le
+  // suivi détaillé par étapes n'existe que côté admin). On affiche donc les
+  // devis validés — qui correspondent aux commandes à livrer — sans
+  // fabriquer une timeline que l'API ne fournit pas.
+  const { data: devisRes, loading, error, refetch } = useFetch(() => partenairesApi.mesDevis(), []);
+  const enLivraison = (devisRes?.data ?? []).filter((d) => d.statut === "valide");
+
   return (
     <div className="space-y-5">
       <div>
         <h1 className="font-display font-black text-2xl text-[#242421]">Livraisons</h1>
-        <p className="text-sm text-[#5a5a57] mt-0.5">Suivi logistique de vos livraisons d{"'"}équipements</p>
+        <p className="text-sm text-[#5a5a57] mt-0.5">Commandes validées, à livrer</p>
       </div>
 
-      <div className="space-y-4">
-        {PARTNER_DELIVERIES.map((liv) => (
-          <div key={liv.id} className="bg-white rounded-2xl p-5 shadow-sm">
-            <div className="flex items-start gap-4 mb-5">
-              <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${liv.status === "confirme" ? "bg-[#b6f022]/20" : "bg-[#386e69]/10"}`}>
-                <PackageCheck className={`w-5 h-5 ${liv.status === "confirme" ? "text-[#386f21]" : "text-[#386e69]"}`} />
+      <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl p-3">
+        Le suivi détaillé des étapes de livraison (préparation, en route, livré) n{"'"}est pas encore exposé côté partenaire — seul l{"'"}admin y a accès pour le moment. Voici vos devis validés, en attente de livraison.
+      </div>
+
+      {loading && <LoadingState label="Chargement..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger vos devis" />}
+
+      {!loading && !error && enLivraison.length === 0 && (
+        <div className="bg-white rounded-2xl p-12 text-center shadow-sm">
+          <PackageCheck className="w-10 h-10 text-[#242421]/15 mx-auto mb-3" />
+          <p className="text-[#5a5a57] font-medium">Aucune livraison en attente</p>
+        </div>
+      )}
+
+      {!loading && !error && enLivraison.length > 0 && (
+        <div className="space-y-3">
+          {enLivraison.map((d) => (
+            <div key={d.id_devis_equipement} className="bg-white rounded-2xl p-5 shadow-sm flex items-center gap-4">
+              <div className="w-11 h-11 rounded-xl bg-[#386e69]/10 flex items-center justify-center shrink-0">
+                <PackageCheck className="w-5 h-5 text-[#386e69]" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-[#242421] text-sm">{liv.equipment}</p>
-                    <p className="text-xs text-[#5a5a57] mt-0.5">Pour {liv.artisan} · {liv.zone}</p>
-                  </div>
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${liv.status === "confirme" ? "bg-[#b6f022]/20 text-[#386f21]" : "bg-[#386e69]/15 text-[#386e69]"}`}>
-                    {liv.status === "confirme" ? "Confirmé" : "En livraison"}
-                  </span>
-                </div>
-                <p className="text-sm font-bold text-[#242421] mt-1">{liv.amount.toLocaleString()} FCFA</p>
+                <p className="font-bold text-[#242421] text-sm">Devis {d.id_devis_equipement.slice(0, 8)}</p>
+                <p className="text-xs text-[#5a5a57] mt-0.5">Validé le {d.date_validation ? new Date(d.date_validation).toLocaleDateString("fr-FR") : "—"}</p>
               </div>
+              <span className="font-display font-black text-[#242421] text-lg shrink-0">{d.montant.toLocaleString("fr-FR")} F</span>
             </div>
-
-            {/* Timeline */}
-            <div className="relative">
-              <div className="absolute left-4 top-0 bottom-0 w-0.5 bg-[#e9eae5]" />
-              <div className="space-y-3">
-                {liv.steps.map((step, i) => {
-                  const done = i <= liv.currentStep;
-                  const current = i === liv.currentStep;
-                  return (
-                    <div key={step} className="flex items-center gap-4 relative">
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 relative z-10 transition-all ${done ? "bg-[#b6f022]" : "bg-[#e9eae5]"} ${current ? "ring-4 ring-[#b6f022]/25" : ""}`}>
-                        {done ? <Check className="w-4 h-4 text-[#242421]" /> : <span className="w-2 h-2 bg-[#242421]/25 rounded-full" />}
-                      </div>
-                      <span className={`text-sm transition-colors ${done ? "font-bold text-[#242421]" : "text-[#5a5a57]"} ${current ? "text-[#386e69] font-bold" : ""}`}>
-                        {step}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {liv.status !== "confirme" && (
-              <div className="mt-4 pt-4 border-t border-[#e9eae5] flex gap-2">
-                <button onClick={() => toast.success("Preuve envoyée")}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-[#e9eae5] hover:bg-[#dfe0da] text-[#242421] font-semibold rounded-xl text-sm transition-all">
-                  <Camera className="w-4 h-4" /> Preuve de livraison
-                </button>
-                <button onClick={() => toast.success("Statut mis à jour")}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold rounded-xl text-sm transition-all">
-                  <ArrowRight className="w-4 h-4" /> Étape suivante
-                </button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 // ─── Partner Profile ──
-function PartnerProfilePage() {
+function PartnerProfilePage({ societe, refetch }: { societe: Partenaire | null; refetch: () => void }) {
+  const [f, setF] = useState({ raison_sociale: "", contact: "", zones: "", materiaux: "" });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (societe) setF({
+      raison_sociale: societe.raison_sociale || "",
+      contact: societe.contact || "",
+      zones: (societe.zones || []).join(", "),
+      materiaux: (societe.materiaux || []).join(", "),
+    });
+  }, [societe]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await partenairesApi.updateMe({
+        raison_sociale: f.raison_sociale,
+        contact: f.contact,
+        zones: f.zones.split(",").map((z) => z.trim()).filter(Boolean),
+        materiaux: f.materiaux.split(",").map((m) => m.trim()).filter(Boolean),
+      });
+      toast.success("Profil mis à jour !");
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur lors de la sauvegarde");
+    } finally { setSaving(false); }
+  };
+
+  const statutLabel = societe?.statut_validation === "valide" ? ["Validé", "bg-[#b6f022]/20 text-[#386f21]"]
+    : societe?.statut_validation === "rejete" ? ["Rejeté", "bg-red-50 text-red-600"]
+    : ["En attente de validation", "bg-yellow-100 text-yellow-800"];
+
   return (
     <div className="space-y-5 max-w-2xl">
       <div>
@@ -571,50 +483,25 @@ function PartnerProfilePage() {
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-display font-black text-xl text-[#242421]">{PARTNER_USER.name}</h2>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-[#b6f022]/20 text-[#386f21]">
-                <BadgeCheck className="w-3 h-3" /> Validé
+              <h2 className="font-display font-black text-xl text-[#242421]">{societe?.raison_sociale || "—"}</h2>
+              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${statutLabel[1]}`}>
+                <BadgeCheck className="w-3 h-3" /> {statutLabel[0]}
               </span>
             </div>
-            <p className="text-[#5a5a57] text-sm mt-0.5">Partenaire depuis {PARTNER_USER.since}</p>
           </div>
         </div>
 
         <div className="space-y-4">
-          {[
-            { label: "Contact principal", val: PARTNER_USER.contact, Icon: User },
-            { label: "E-mail", val: PARTNER_USER.email, Icon: Mail },
-            { label: "Téléphone", val: PARTNER_USER.phone, Icon: Phone },
-            { label: "Zone de couverture", val: PARTNER_USER.zone, Icon: MapPinned },
-          ].map(({ label, val, Icon }) => (
-            <div key={label} className="flex items-start gap-4 py-3 border-b border-[#e9eae5] last:border-0">
-              <div className="w-8 h-8 rounded-lg bg-[#e9eae5] flex items-center justify-center shrink-0">
-                <Icon className="w-4 h-4 text-[#5a5a57]" />
-              </div>
-              <div>
-                <p className="text-xs text-[#5a5a57] font-semibold uppercase tracking-wide">{label}</p>
-                <p className="font-bold text-[#242421] text-sm mt-0.5">{val}</p>
-              </div>
-            </div>
-          ))}
-          <div className="py-3 border-b border-[#e9eae5]">
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-8 h-8 rounded-lg bg-[#e9eae5] flex items-center justify-center">
-                <Boxes className="w-4 h-4 text-[#5a5a57]" />
-              </div>
-              <p className="text-xs text-[#5a5a57] font-semibold uppercase tracking-wide">Types d{"'"}équipements</p>
-            </div>
-            <div className="flex flex-wrap gap-2 ml-10">
-              {PARTNER_USER.types.map((t) => (
-                <span key={t} className="text-xs font-semibold bg-[#386e69]/10 text-[#386e69] px-2.5 py-1 rounded-full">{t}</span>
-              ))}
-            </div>
-          </div>
+          <FormInput label="Raison sociale" value={f.raison_sociale} onChange={(e) => setF({ ...f, raison_sociale: e.target.value })} />
+          <FormInput label="Contact" value={f.contact} onChange={(e) => setF({ ...f, contact: e.target.value })} placeholder="Nom, téléphone ou email de contact" />
+          <FormInput label="Zones d'intervention" value={f.zones} onChange={(e) => setF({ ...f, zones: e.target.value })} placeholder="Cotonou, Porto-Novo, Abomey-Calavi..." />
+          <FormInput label="Matériaux / équipements fournis" value={f.materiaux} onChange={(e) => setF({ ...f, materiaux: e.target.value })} placeholder="Séparés par des virgules" />
+          <p className="text-xs text-[#5a5a57] -mt-2">Séparez plusieurs valeurs par des virgules.</p>
         </div>
 
-        <button onClick={() => toast.success("Modifications enregistrées")}
-          className="mt-5 flex items-center gap-2 bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-5 py-3 rounded-xl text-sm transition-all">
-          <Settings className="w-4 h-4" /> Modifier le profil
+        <button onClick={save} disabled={saving}
+          className="mt-5 flex items-center gap-2 bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-5 py-3 rounded-xl text-sm transition-all disabled:opacity-50">
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Settings className="w-4 h-4" />} Enregistrer
         </button>
       </div>
     </div>
@@ -622,80 +509,105 @@ function PartnerProfilePage() {
 }
 
 // ─── Partner Documents ──
+// POST /partenaires/me/documents — le backend expose une seule route
+// d'upload générique (pas de liste de documents nommés, pas de GET pour
+// relister les fichiers déjà envoyés). On garde donc un suivi local des
+// envois de la session, en plus de l'upload réel.
 function PartnerDocsPage() {
-  const DOCS = [
-    { id: 1, name: "Registre du Commerce (RCCM)", status: "valide", uploaded: "10 janv. 2025", expires: null },
-    { id: 2, name: "Attestation fiscale", status: "valide", uploaded: "10 janv. 2025", expires: "31 déc. 2025" },
-    { id: 3, name: "Police d'assurance marchandises", status: "en_attente", uploaded: "3 juil. 2025", expires: "3 juil. 2026" },
-    { id: 4, name: "Catalogue produits", status: "valide", uploaded: "15 janv. 2025", expires: null },
-    { id: 5, name: "Certification ISO / conformité", status: "manquant", uploaded: null, expires: null },
-  ];
-  const statusCfg: Record<string, { label: string; cls: string; Icon: React.ElementType }> = {
-    valide: { label: "Validé", cls: "bg-[#b6f022]/20 text-[#386f21]", Icon: CheckCircle },
-    en_attente: { label: "En attente", cls: "bg-yellow-100 text-yellow-800", Icon: Clock3 },
-    manquant: { label: "Manquant", cls: "bg-[#242421]/8 text-[#5a5a57]", Icon: AlertCircle },
+  const [uploaded, setUploaded] = useState<{ name: string; date: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append("document", file);
+      await partenairesApi.addDocument(form);
+      toast.success("Document envoyé — en attente de validation par l'équipe BeninArtisan");
+      setUploaded((prev) => [{ name: file.name, date: new Date().toLocaleDateString("fr-FR") }, ...prev]);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur lors de l'envoi du document");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
   };
+
   return (
     <div className="space-y-5 max-w-2xl">
       <div>
         <h1 className="font-display font-black text-2xl text-[#242421]">Documents légaux</h1>
-        <p className="text-sm text-[#5a5a57] mt-0.5">Vos justificatifs doivent être validés par l{"'"}administration BeninArtisan.</p>
+        <p className="text-sm text-[#5a5a57] mt-0.5">Vos justificatifs doivent être validés par l{"'"}administration BeninArtisan (registre de commerce, assurance...).</p>
       </div>
-      <div className="space-y-3">
-        {DOCS.map((doc) => {
-          const sc = statusCfg[doc.status];
-          return (
-            <div key={doc.id} className="bg-white rounded-2xl p-5 shadow-sm flex items-center gap-4">
-              <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${doc.status === "valide" ? "bg-[#b6f022]/15" : "bg-[#e9eae5]"}`}>
-                <FileCheck className={`w-6 h-6 ${doc.status === "valide" ? "text-[#386f21]" : "text-[#242421]/30"}`} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="font-bold text-[#242421] text-sm">{doc.name}</p>
-                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold ${sc.cls}`}>
-                    <sc.Icon className="w-3 h-3" />{sc.label}
-                  </span>
-                </div>
-                {doc.uploaded && <p className="text-xs text-[#5a5a57] mt-0.5">Déposé le {doc.uploaded}{doc.expires ? ` · Expire le ${doc.expires}` : ""}</p>}
-              </div>
-              <button onClick={() => toast.info("Sélectionnez un fichier")}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${doc.status === "manquant" ? "bg-[#b6f022] text-[#242421] hover:bg-[#aadf3a]" : "border border-[#242421]/12 text-[#5a5a57] hover:border-[#b6f022]"}`}>
-                <Upload className="w-3.5 h-3.5" />
-                {doc.status === "manquant" ? "Ajouter" : "Remplacer"}
-              </button>
-            </div>
-          );
-        })}
+
+      <div className="bg-white rounded-2xl p-6 shadow-sm">
+        <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={handleFile} />
+        <button onClick={() => fileRef.current?.click()} disabled={uploading}
+          className="w-full flex flex-col items-center justify-center gap-2 border-2 border-dashed border-[#242421]/15 hover:border-[#b6f022] rounded-2xl py-10 transition-all disabled:opacity-50">
+          {uploading ? <Loader2 className="w-8 h-8 text-[#5a5a57] animate-spin" /> : <Upload className="w-8 h-8 text-[#5a5a57]" />}
+          <p className="font-bold text-[#242421] text-sm">{uploading ? "Envoi en cours..." : "Déposer un document justificatif"}</p>
+          <p className="text-xs text-[#5a5a57]">PDF, JPG ou PNG</p>
+        </button>
       </div>
+
+      {uploaded.length > 0 && (
+        <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
+          <p className="px-5 py-3 border-b border-[#e9eae5] font-bold text-[#242421] text-sm">Envoyés récemment</p>
+          <div className="divide-y divide-[#e9eae5]">
+            {uploaded.map((d, i) => (
+              <div key={i} className="flex items-center gap-3 px-5 py-3">
+                <FileCheck className="w-4 h-4 text-[#386f21] shrink-0" />
+                <p className="text-sm text-[#242421] font-medium truncate flex-1">{d.name}</p>
+                <span className="text-xs text-[#5a5a57] shrink-0">{d.date}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 // ─── Partner Messages ──
-function PartnerMessagesPage() {
+// Aucun endpoint de messagerie n'est documenté côté partenaire — le système
+// de conversations existant (POST /conversations, etc.) est modélisé
+// uniquement autour de paires client/artisan (id_client, id_artisan), sans
+// équivalent partenaire. Plutôt que de brancher une fausse messagerie, on
+// redirige vers le support, seul canal de contact confirmé pour ce rôle.
+function PartnerMessagesPage({ openModal }: { openModal: OpenModal }) {
   return (
     <div className="bg-white rounded-2xl shadow-sm h-[600px] flex items-center justify-center">
-      <div className="text-center">
+      <div className="text-center max-w-sm px-6">
         <MessageSquare className="w-12 h-12 text-[#242421]/15 mx-auto mb-3" />
-        <p className="font-bold text-[#242421] text-sm">Messagerie partenaire</p>
-        <p className="text-xs text-[#5a5a57] mt-1">Communication avec l{"'"}administration BeninArtisan</p>
+        <p className="font-bold text-[#242421] text-sm mb-1">Messagerie partenaire non disponible</p>
+        <p className="text-xs text-[#5a5a57] mb-4">Aucun canal de messagerie dédié n{"'"}est encore exposé pour les comptes partenaires. Pour toute question, contactez l{"'"}équipe BeninArtisan via le support.</p>
+        <button onClick={() => openModal("support")} className="inline-flex items-center gap-2 bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-4 py-2.5 rounded-xl text-sm transition-all">
+          <LifeBuoy className="w-4 h-4" /> Contacter le support
+        </button>
       </div>
     </div>
   );
 }
 
 // ─── Partner Space Router ──
-export function PartnerSpace({ setPage }: { setPage: (p: Page) => void }) {
+export function PartnerSpace({ setPage, openModal }: { setPage: (p: Page) => void; openModal: OpenModal }) {
   const [partnerPage, setPartnerPage] = useState<PartnerPage>("dashboard");
+  // GET /partenaires/me — chargé une fois ici et redistribué aux pages qui en ont besoin.
+  const { data: societeRes, refetch: refetchSociete } = useFetch(() => partenairesApi.me(), []);
+  const societe: Partenaire | null = societeRes?.data ?? null;
+
   return (
-    <PartnerLayout partnerPage={partnerPage} setPartnerPage={setPartnerPage} setPage={setPage}>
-      {partnerPage === "dashboard" && <PartnerDashboard setPartnerPage={setPartnerPage} />}
+    <PartnerLayout partnerPage={partnerPage} setPartnerPage={setPartnerPage} setPage={setPage} openModal={openModal} societe={societe}>
+      {partnerPage === "dashboard" && <PartnerDashboard setPartnerPage={setPartnerPage} societe={societe} />}
       {partnerPage === "equipment-requests" && <PartnerEquipmentRequests />}
       {partnerPage === "partner-quotes" && <PartnerQuotesPage />}
       {partnerPage === "deliveries" && <PartnerDeliveriesPage />}
-      {partnerPage === "partner-profile" && <PartnerProfilePage />}
+      {partnerPage === "partner-profile" && <PartnerProfilePage societe={societe} refetch={refetchSociete} />}
       {partnerPage === "partner-docs" && <PartnerDocsPage />}
-      {partnerPage === "partner-messages" && <PartnerMessagesPage />}
+      {partnerPage === "partner-messages" && <PartnerMessagesPage openModal={openModal} />}
     </PartnerLayout>
   );
 }

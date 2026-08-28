@@ -53,7 +53,7 @@ export const CATEGORY_ICON_OPTIONS: { slug: string; label: string; Icon: React.E
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
 export type Page = "home" | "services" | "artisans" | "profile" | "abonnements" | "blog" | "aide" | "client-space" | "artisan-space" | "admin-space" | "admin-placeholder" | "partner-space";
-export type ClientPage = "dashboard" | "requests" | "request-detail" | "quotes" | "messages" | "payments" | "favorites" | "subscription" | "client-profile";
+export type ClientPage = "dashboard" | "requests" | "request-detail" | "quotes" | "messages" | "payments" | "favorites" | "subscription" | "client-profile" | "support";
 export type ModalType =
   | "login"
   | "register-client"

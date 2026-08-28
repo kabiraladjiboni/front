@@ -21,8 +21,8 @@ import {
 } from "./shared";
 import { AppContext } from "./useAppStore";
 import {
-  dashboardApi, demandesApi, conversationsApi, usersApi, favorisApi,
-  Demande, DevisItem, Proposition, ConversationSummary, ConversationMessage, ApiError, PublicArtisan,
+  dashboardApi, demandesApi, conversationsApi, usersApi, favorisApi, contactApi, abonnementsApi, paiementsApi,
+  Demande, DevisItem, Proposition, ConversationSummary, ConversationMessage, ApiError, PublicArtisan, SupportTicket, Paiement,
 } from "./api";
 import { LoadingState, EmptyState, ErrorState, ApiWarning, StatusBadge, relativeTime, useFetch } from "./ui-components";
 
@@ -111,11 +111,11 @@ function DashboardLayout({
             const isLogout = id === "logout";
             if (isLogout) return (
               <div key={id} className="pt-3 mt-3 border-t border-white/8 space-y-0.5">
-                <button onClick={() => handleNav(id)} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-white/50 hover:text-white hover:bg-white/6 transition-all text-sm font-medium">
+                <button onClick={() => handleNav("support")} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all text-sm font-medium ${clientPage === "support" ? "bg-[#b6f022] text-[#242421]" : "text-white/50 hover:text-white hover:bg-white/6"}`}>
                   <LifeBuoy className="w-4 h-4 shrink-0" />
                   <span>Support</span>
                 </button>
-                <button onClick={() => setPage("home")} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-red-400/70 hover:text-red-400 hover:bg-red-400/8 transition-all text-sm font-medium">
+                <button onClick={() => handleNav("logout")} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-red-400/70 hover:text-red-400 hover:bg-red-400/8 transition-all text-sm font-medium">
                   <LogOut className="w-4 h-4 shrink-0" />
                   <span>Déconnexion</span>
                 </button>
@@ -203,10 +203,10 @@ function DashboardLayout({
                   const isActive = clientPage === id;
                   if (isLogout) return (
                     <div key={id} className="pt-3 mt-3 border-t border-white/8 space-y-0.5">
-                      <button onClick={() => { openModal("support"); setMobileNavOpen(false); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-white/50 hover:text-white hover:bg-white/6 transition-all text-sm font-medium">
+                      <button onClick={() => { handleNav("support"); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-white/50 hover:text-white hover:bg-white/6 transition-all text-sm font-medium">
                         <LifeBuoy className="w-4 h-4" /><span>Support</span>
                       </button>
-                      <button onClick={() => { store?.logout(); setPage("home"); setMobileNavOpen(false); toast.success("Déconnexion réussie"); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-red-400/70 hover:text-red-400 hover:bg-red-400/8 transition-all text-sm font-medium">
+                      <button onClick={() => { handleNav("logout"); setMobileNavOpen(false); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-red-400/70 hover:text-red-400 hover:bg-red-400/8 transition-all text-sm font-medium">
                         <LogOut className="w-4 h-4" /><span>Déconnexion</span>
                       </button>
                     </div>
@@ -931,35 +931,182 @@ function ClientMessagesPage({ openModal }: { openModal: OpenModal }) {
 }
 
 // 5. PAIEMENTS
+// 15. PAIEMENTS — pas de route de liste (GET /paiements) côté client : on
+// consulte un paiement par ID (reçu par notification après une demande de
+// paiement) ou on en initie un nouveau pour une mission.
 function ClientPaymentsPage({ openModal }: { openModal: OpenModal }) {
+  const [lookupId, setLookupId] = useState("");
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [payment, setPayment] = useState<Paiement | null>(null);
+
+  const [missionId, setMissionId] = useState("");
+  const [methode, setMethode] = useState<"mtn" | "moov" | "carte">("mtn");
+  const [paying, setPaying] = useState(false);
+  const [refunding, setRefunding] = useState(false);
+
+  const lookup = async () => {
+    if (!lookupId.trim()) return;
+    setLookupLoading(true);
+    try {
+      const res = await paiementsApi.getOne(lookupId.trim());
+      setPayment(res.data);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Paiement introuvable");
+      setPayment(null);
+    } finally { setLookupLoading(false); }
+  };
+
+  const initiate = async () => {
+    if (!missionId.trim()) return;
+    setPaying(true);
+    try {
+      const res = await paiementsApi.create({ type: "mission", methode, id_mission: missionId.trim() });
+      setPayment(res.data);
+      if (res.data.checkout_url) { toast.success("Redirection vers le paiement..."); window.open(res.data.checkout_url, "_blank"); }
+      else toast.success("Paiement initié");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible d'initier le paiement");
+    } finally { setPaying(false); }
+  };
+
+  // Un client peut demander un remboursement pour une mission en litige.
+  const refund = async () => {
+    if (!payment) return;
+    setRefunding(true);
+    try {
+      const res = await paiementsApi.rembourser(payment.id_paiement);
+      setPayment(res.data);
+      toast.success("Demande de remboursement envoyée");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible de demander le remboursement");
+    } finally { setRefunding(false); }
+  };
+
+  const statutBadge: Record<string, [string, string]> = {
+    en_attente: ["En attente", "bg-yellow-100 text-yellow-800"],
+    reussi: ["Réussi", "bg-[#b6f022]/20 text-[#386f21]"],
+    echoue: ["Échoué", "bg-red-50 text-red-600"],
+    rembourse: ["Remboursé", "bg-[#386e69]/12 text-[#386e69]"],
+  };
+
   return (
     <div className="max-w-4xl mx-auto space-y-5">
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
         <h1 className="font-display font-black text-2xl text-[#242421]">Paiements</h1>
-        <p className="text-[#5a5a57] text-sm mt-0.5">Historique de vos transactions</p>
+        <p className="text-[#5a5a57] text-sm mt-0.5">Réglez une mission ou suivez un paiement via MTN, Moov ou carte</p>
       </motion.div>
 
-      <div className="bg-white rounded-2xl p-8 shadow-sm border border-[#242421]/5 flex flex-col items-center gap-4 text-center">
-        <div className="w-14 h-14 bg-[#e9eae5] rounded-2xl flex items-center justify-center">
-          <Wallet className="w-7 h-7 text-[#5a5a57]" />
+      <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
+        <h2 className="font-bold text-[#242421] text-sm">Payer une mission</h2>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <FormInput label="ID de la mission" value={missionId} onChange={(e) => setMissionId(e.target.value)} placeholder="ex : 3f9a2e1c-..." />
+          <div>
+            <label className="text-xs font-semibold text-[#242421] mb-1.5 block">Moyen de paiement</label>
+            <div className="flex gap-2">
+              {([["mtn", "MTN"], ["moov", "Moov"], ["carte", "Carte"]] as const).map(([val, label]) => (
+                <button key={val} onClick={() => setMethode(val)} className={`flex-1 text-xs font-semibold py-2 rounded-lg border transition-all ${methode === val ? "bg-[#242421] text-[#b6f022] border-[#242421]" : "border-[#242421]/15 text-[#5a5a57] hover:bg-[#e9eae5]"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-        <div>
-          <p className="font-bold text-[#242421] text-lg">Paiement en attente d{"'"}intégration API</p>
-          <p className="text-[#5a5a57] text-sm mt-1 max-w-md">L{"'"}historique de vos paiements sera disponible dès que l{"'"}intégration de l{"'"}API de paiement sera finalisée.</p>
-        </div>
+        <button onClick={initiate} disabled={!missionId.trim() || paying}
+          className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-5 py-2.5 rounded-xl text-sm transition-all disabled:opacity-50 flex items-center gap-2">
+          {paying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wallet className="w-4 h-4" />} Payer maintenant
+        </button>
       </div>
 
-      {/* Saved payment methods placeholder */}
-      <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5">
-        <h2 className="font-bold text-[#242421] mb-4 text-sm">Moyens de paiement</h2>
-        <p className="text-sm text-[#5a5a57]">La gestion des moyens de paiement sera disponible prochainement.</p>
-      </div>
+      <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5 space-y-3">
+        <h2 className="font-bold text-[#242421] text-sm">Suivre un paiement</h2>
+        <div className="flex gap-2">
+          <input value={lookupId} onChange={(e) => setLookupId(e.target.value)} placeholder="ID du paiement..." className={inputNormal + " flex-1"} />
+          <button onClick={lookup} disabled={!lookupId.trim() || lookupLoading} className="bg-[#242421] hover:bg-[#242421]/90 text-white font-semibold px-4 py-2.5 rounded-xl text-sm disabled:opacity-50 flex items-center gap-1.5 shrink-0">
+            {lookupLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Consulter"}
+          </button>
+        </div>
 
+        {payment && (
+          <div className="bg-[#f8f9f4] rounded-xl p-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-[#242421] text-lg">{payment.montant.toLocaleString("fr-FR")} FCFA</span>
+              <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${statutBadge[payment.statut]?.[1] ?? "bg-gray-100 text-gray-600"}`}>{statutBadge[payment.statut]?.[0] ?? payment.statut}</span>
+            </div>
+            <p className="text-xs text-[#5a5a57]">Type : {payment.type} · Méthode : {payment.methode}</p>
+            <p className="text-xs text-[#5a5a57]">Créé le {new Date(payment.created_at).toLocaleDateString("fr-FR")}</p>
+            {payment.statut === "reussi" && (
+              <button onClick={refund} disabled={refunding} className="mt-2 text-xs font-semibold text-red-600 hover:underline disabled:opacity-50 flex items-center gap-1">
+                {refunding && <Loader2 className="w-3 h-3 animate-spin" />} Demander un remboursement (mission en litige)
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-// 6. FAVORIS — GET /favoris, DELETE /favoris/{artisan}
+// 8. SUPPORT — GET /contact/me : suivi des demandes envoyées via le formulaire de contact
+function ClientSupportPage({ openModal }: { openModal: OpenModal }) {
+  const { data: ticketsRes, loading, error, refetch } = useFetch(() => contactApi.mine(), []);
+  const tickets: SupportTicket[] = ticketsRes?.data ?? [];
+
+  const statutBadge: Record<SupportTicket["statut"], [string, string]> = {
+    non_lu: ["Envoyé", "bg-[#e9eae5] text-[#5a5a57]"],
+    lu: ["En cours de traitement", "bg-yellow-100 text-yellow-800"],
+    traite: ["Traité", "bg-[#b6f022]/20 text-[#386f21]"],
+  };
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-5">
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="flex items-center justify-between">
+        <div>
+          <h1 className="font-display font-black text-2xl text-[#242421]">Support</h1>
+          <p className="text-[#5a5a57] text-sm mt-0.5">Suivez vos demandes envoyées à notre équipe</p>
+        </div>
+        <button onClick={() => openModal("support")} className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-4 py-2.5 rounded-xl text-sm transition-all flex items-center gap-1.5">
+          <Plus className="w-4 h-4" /> Nouvelle demande
+        </button>
+      </motion.div>
+
+      {loading && <LoadingState label="Chargement de vos demandes..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger vos demandes" />}
+
+      {!loading && !error && tickets.length === 0 && (
+        <div className="bg-white rounded-2xl p-16 text-center shadow-sm border border-[#242421]/5">
+          <LifeBuoy className="w-12 h-12 text-[#242421]/15 mx-auto mb-4" />
+          <p className="text-[#5a5a57] text-lg font-semibold mb-2">Aucune demande envoyée</p>
+          <p className="text-[#5a5a57] text-sm max-w-md mx-auto mb-4">Une question, un problème ? Contactez notre équipe, basée à Cotonou.</p>
+          <button onClick={() => openModal("support")} className="text-sm font-semibold text-[#386e69] hover:underline">Envoyer une demande →</button>
+        </div>
+      )}
+
+      {!loading && !error && tickets.length > 0 && (
+        <div className="space-y-3">
+          {tickets.map((t) => {
+            const [label, cls] = statutBadge[t.statut];
+            return (
+              <div key={t.id_message} className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5">
+                <div className="flex items-start justify-between gap-3 mb-2">
+                  <p className="font-bold text-[#242421] text-sm">{t.sujet}</p>
+                  <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full shrink-0 ${cls}`}>{label}</span>
+                </div>
+                <p className="text-xs text-[#5a5a57] mb-2">{new Date(t.created_at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}</p>
+                <p className="text-sm text-[#5a5a57] leading-relaxed">{t.message}</p>
+                {t.reponse && (
+                  <div className="mt-3 ml-4 pl-4 border-l-2 border-[#b6f022] bg-[#f8f9f4] rounded-r-xl p-3">
+                    <p className="text-xs font-bold text-[#242421] mb-1">Réponse de l{"'"}équipe</p>
+                    <p className="text-sm text-[#5a5a57]">{t.reponse}</p>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 function ClientFavoritesPage({ openModal }: { openModal: OpenModal }) {
   const { data: favRes, loading, error, refetch } = useFetch(() => favorisApi.list(), []);
   const favoris: PublicArtisan[] = favRes?.data ?? [];
@@ -1140,15 +1287,13 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
       <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5">
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-bold text-[#242421] text-sm">Informations personnelles</h2>
-          {dirty && (
-            <button
-              onClick={saveProfile}
-              disabled={profileSaving}
-              className="text-xs bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-1.5 rounded-full disabled:opacity-50 flex items-center gap-1.5">
-              {profileSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-              Enregistrer
-            </button>
-          )}
+          <button
+            onClick={saveProfile}
+            disabled={profileSaving || !dirty}
+            className="text-xs bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-1.5 rounded-full disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5">
+            {profileSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+            Enregistrer
+          </button>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <FormInput label="Prénom" value={f.prenom} onChange={(e) => setF({ ...f, prenom: e.target.value })} />
@@ -1369,7 +1514,12 @@ function ClientQuotesPage({ openModal, setClientPage, setSelectedRequestId }: { 
 // ─── CLIENT SUBSCRIPTION PAGE ────────────────────────────────────────────────
 
 function ClientSubscriptionPage({ openModal }: { openModal: OpenModal }) {
-  const isPremium = false;
+  const { data: aboRes, loading, error, refetch } = useFetch(() => abonnementsApi.me(), []);
+  const current = aboRes?.data ?? null;
+  const historique = aboRes?.historique ?? [];
+  const isPremium = current?.statut === "actif";
+  const [changing, setChanging] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const FREE_FEATURES = [
     { Icon: CheckCircle, text: "Jusqu'à 3 demandes actives", ok: true },
@@ -1393,6 +1543,34 @@ function ClientSubscriptionPage({ openModal }: { openModal: OpenModal }) {
     { Icon: CheckCircle, text: "Accès aux artisans Premium en priorité", ok: true },
   ];
 
+  // PUT /abonnements/{id} — change d'offre (déclenche un nouveau paiement, sans proratisation)
+  const changeOffre = async () => {
+    if (!current) return;
+    setChanging(true);
+    try {
+      const nouvelleOffre = current.offre === "mensuel" ? "annuel" : "mensuel";
+      const res = await abonnementsApi.changerOffre(current.id_abonnement, nouvelleOffre);
+      if (res.paiement?.checkout_url) window.open(res.paiement.checkout_url, "_blank");
+      toast.success("Changement d'offre initié");
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible de changer d'offre");
+    } finally { setChanging(false); }
+  };
+
+  // DELETE /abonnements/{id} — résilie, repasse immédiatement sur l'offre gratuite
+  const cancel = async () => {
+    if (!current) return;
+    setCancelling(true);
+    try {
+      await abonnementsApi.resilier(current.id_abonnement);
+      toast.success("Abonnement résilié");
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible de résilier");
+    } finally { setCancelling(false); }
+  };
+
   return (
     <div className="space-y-6 max-w-2xl">
       <div>
@@ -1400,75 +1578,107 @@ function ClientSubscriptionPage({ openModal }: { openModal: OpenModal }) {
         <p className="text-sm text-[#5a5a57] mt-0.5">Gérez votre offre et découvrez les avantages Premium</p>
       </div>
 
-      {/* Current plan */}
-      <div className={`rounded-2xl p-6 border-2 ${isPremium ? "bg-[#386f21] border-[#b6f022]" : "bg-white border-[#242421]/8"}`}>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black mb-3 ${isPremium ? "bg-[#b6f022] text-[#242421]" : "bg-[#e9eae5] text-[#5a5a57]"}`}>
-              {isPremium ? <Star className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
-              {isPremium ? "Premium" : "Free"}
-            </span>
-            <p className={`font-display font-black text-2xl ${isPremium ? "text-white" : "text-[#242421]"}`}>
-              {isPremium ? "4 990 FCFA/mois" : "Gratuit"}
-            </p>
-            <p className={`text-sm mt-1 ${isPremium ? "text-white/70" : "text-[#5a5a57]"}`}>
-              {isPremium ? "Renouvellement le 1er août 2025" : "Plan actuel · Passez à Premium pour plus de fonctionnalités"}
-            </p>
-          </div>
-          {isPremium && <BadgeCheck className="w-12 h-12 text-[#b6f022] shrink-0" />}
-        </div>
-      </div>
+      {loading && <LoadingState label="Chargement de votre abonnement..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger votre abonnement" />}
 
-      {/* Features comparison */}
-      <div className="grid sm:grid-cols-2 gap-4">
-        {/* Free */}
-        <div className="bg-white rounded-2xl p-5 border border-[#242421]/8">
-          <div className="flex items-center gap-2 mb-4">
-            <span className="text-xs font-black bg-[#e9eae5] text-[#5a5a57] px-3 py-1.5 rounded-full">Free</span>
-            <span className="text-2xl font-display font-black text-[#242421]">Gratuit</span>
-          </div>
-          <div className="space-y-2.5">
-            {FREE_FEATURES.map(({ Icon, text, ok }) => (
-              <div key={text} className="flex items-center gap-2.5 text-sm">
-                <Icon className={`w-4 h-4 shrink-0 ${ok ? "text-[#6db916]" : "text-[#242421]/20"}`} />
-                <span className={ok ? "text-[#242421]" : "text-[#242421]/35"}>{text}</span>
+      {!loading && !error && (
+        <>
+          {/* Current plan */}
+          <div className={`rounded-2xl p-6 border-2 ${isPremium ? "bg-[#386f21] border-[#b6f022]" : "bg-white border-[#242421]/8"}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-black mb-3 ${isPremium ? "bg-[#b6f022] text-[#242421]" : "bg-[#e9eae5] text-[#5a5a57]"}`}>
+                  {isPremium ? <Star className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+                  {isPremium ? `Premium · ${current?.offre === "annuel" ? "Annuel" : "Mensuel"}` : "Free"}
+                </span>
+                <p className={`font-display font-black text-2xl ${isPremium ? "text-white" : "text-[#242421]"}`}>
+                  {isPremium ? (current?.offre === "annuel" ? "44 900 FCFA/an" : "4 990 FCFA/mois") : "Gratuit"}
+                </p>
+                <p className={`text-sm mt-1 ${isPremium ? "text-white/70" : "text-[#5a5a57]"}`}>
+                  {isPremium && current?.date_fin ? `Renouvellement le ${new Date(current.date_fin).toLocaleDateString("fr-FR")}` : !isPremium ? "Plan actuel · Passez à Premium pour plus de fonctionnalités" : ""}
+                </p>
               </div>
-            ))}
+              {isPremium && <BadgeCheck className="w-12 h-12 text-[#b6f022] shrink-0" />}
+            </div>
+            {isPremium && (
+              <div className="flex gap-2 mt-4">
+                <button onClick={changeOffre} disabled={changing}
+                  className="flex items-center gap-1.5 bg-white/10 hover:bg-white/18 text-white font-semibold px-3.5 py-2 rounded-xl text-xs transition-all disabled:opacity-50">
+                  {changing && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Passer en {current?.offre === "annuel" ? "mensuel" : "annuel"}
+                </button>
+                <button onClick={cancel} disabled={cancelling}
+                  className="flex items-center gap-1.5 border border-white/25 hover:bg-white/10 text-white/80 font-semibold px-3.5 py-2 rounded-xl text-xs transition-all disabled:opacity-50">
+                  {cancelling && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Résilier
+                </button>
+              </div>
+            )}
           </div>
-        </div>
 
-        {/* Premium */}
-        <div className="bg-[#242421] rounded-2xl p-5 border-2 border-[#b6f022]">
-          <div className="flex items-center gap-2 mb-4">
-            <span className="text-xs font-black bg-[#b6f022] text-[#242421] px-3 py-1.5 rounded-full flex items-center gap-1"><Star className="w-3 h-3" /> Premium</span>
-            <span className="text-2xl font-display font-black text-white">4 990 F<span className="text-sm font-medium text-white/50">/mois</span></span>
-          </div>
-          <div className="space-y-2.5">
-            {PREMIUM_FEATURES.map(({ Icon, text }) => (
-              <div key={text} className="flex items-center gap-2.5 text-sm">
-                <Icon className="w-4 h-4 shrink-0 text-[#b6f022]" />
-                <span className="text-white">{text}</span>
+          {/* Features comparison */}
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div className="bg-white rounded-2xl p-5 border border-[#242421]/8">
+              <div className="flex items-center gap-2 mb-4">
+                <span className="text-xs font-black bg-[#e9eae5] text-[#5a5a57] px-3 py-1.5 rounded-full">Free</span>
+                <span className="text-2xl font-display font-black text-[#242421]">Gratuit</span>
               </div>
-            ))}
+              <div className="space-y-2.5">
+                {FREE_FEATURES.map(({ Icon, text, ok }) => (
+                  <div key={text} className="flex items-center gap-2.5 text-sm">
+                    <Icon className={`w-4 h-4 shrink-0 ${ok ? "text-[#6db916]" : "text-[#242421]/20"}`} />
+                    <span className={ok ? "text-[#242421]" : "text-[#242421]/35"}>{text}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-[#242421] rounded-2xl p-5 border-2 border-[#b6f022]">
+              <div className="flex items-center gap-2 mb-4">
+                <span className="text-xs font-black bg-[#b6f022] text-[#242421] px-3 py-1.5 rounded-full flex items-center gap-1"><Star className="w-3 h-3" /> Premium</span>
+                <span className="text-2xl font-display font-black text-white">4 990 F<span className="text-sm font-medium text-white/50">/mois</span></span>
+              </div>
+              <div className="space-y-2.5">
+                {PREMIUM_FEATURES.map(({ Icon, text }) => (
+                  <div key={text} className="flex items-center gap-2.5 text-sm">
+                    <Icon className="w-4 h-4 shrink-0 text-[#b6f022]" />
+                    <span className="text-white">{text}</span>
+                  </div>
+                ))}
+              </div>
+              {!isPremium && (
+                <button onClick={() => openModal("premium-payment")}
+                  className="mt-5 w-full bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-black py-3.5 rounded-xl text-sm transition-all flex items-center justify-center gap-2">
+                  <ArrowUpRight className="w-4 h-4" /> Passer à Premium maintenant
+                </button>
+              )}
+            </div>
           </div>
+
           {!isPremium && (
-            <button onClick={() => openModal("premium-payment")}
-              className="mt-5 w-full bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-black py-3.5 rounded-xl text-sm transition-all flex items-center justify-center gap-2">
-              <ArrowUpRight className="w-4 h-4" /> Passer à Premium maintenant
-            </button>
+            <div className="bg-[#b6f022]/10 border border-[#b6f022]/30 rounded-2xl p-5">
+              <p className="font-bold text-[#242421] text-sm mb-2">Offre annuelle — économisez 25%</p>
+              <p className="text-sm text-[#5a5a57]">Passez à l{"'"}offre annuelle à <strong className="text-[#242421]">44 900 FCFA/an</strong> au lieu de 59 880 FCFA.</p>
+              <button onClick={() => openModal("premium-payment")}
+                className="mt-3 inline-flex items-center gap-2 bg-[#6db916] hover:bg-[#5da012] text-white font-bold px-4 py-2 rounded-xl text-sm transition-all">
+                <Tag className="w-3.5 h-3.5" /> Voir l{"'"}offre annuelle
+              </button>
+            </div>
           )}
-        </div>
-      </div>
 
-      {!isPremium && (
-        <div className="bg-[#b6f022]/10 border border-[#b6f022]/30 rounded-2xl p-5">
-          <p className="font-bold text-[#242421] text-sm mb-2">Offre annuelle — économisez 25%</p>
-          <p className="text-sm text-[#5a5a57]">Passez à l{"'"}offre annuelle à <strong className="text-[#242421]">44 900 FCFA/an</strong> au lieu de 59 880 FCFA.</p>
-          <button onClick={() => openModal("premium-payment")}
-            className="mt-3 inline-flex items-center gap-2 bg-[#6db916] hover:bg-[#5da012] text-white font-bold px-4 py-2 rounded-xl text-sm transition-all">
-            <Tag className="w-3.5 h-3.5" /> Voir l{"'"}offre annuelle
-          </button>
-        </div>
+          {historique.length > 0 && (
+            <div className="bg-white rounded-2xl shadow-sm border border-[#242421]/5 overflow-hidden">
+              <p className="px-5 py-3 border-b border-[#e9eae5] font-bold text-[#242421] text-sm">Historique</p>
+              <div className="divide-y divide-[#e9eae5]">
+                {historique.map((a) => (
+                  <div key={a.id_abonnement} className="flex items-center justify-between px-5 py-3 text-sm">
+                    <span className="text-[#242421] font-medium">{a.offre === "annuel" ? "Annuel" : "Mensuel"}</span>
+                    <span className="text-xs text-[#5a5a57]">{a.date_debut ? new Date(a.date_debut).toLocaleDateString("fr-FR") : "—"} → {a.date_fin ? new Date(a.date_fin).toLocaleDateString("fr-FR") : "—"}</span>
+                    <span className="text-xs font-semibold text-[#5a5a57]">{a.statut}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -1478,9 +1688,16 @@ function ClientSubscriptionPage({ openModal }: { openModal: OpenModal }) {
 // CLIENT SPACE ROUTER
 // ═══════════════════════════════════════════════════════════════════════════════
 
-export function ClientSpace({ setPage, openModal }: { setPage: (p: Page) => void; openModal: OpenModal }) {
-  const [clientPage, setClientPage] = useState<ClientPage>("dashboard");
+export function ClientSpace({ setPage, openModal, initialClientPage }: { setPage: (p: Page) => void; openModal: OpenModal; initialClientPage?: ClientPage }) {
+  const [clientPage, setClientPage] = useState<ClientPage>(initialClientPage ?? "dashboard");
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
+
+  // Permet à d'autres pages (ex. profil artisan public → "Contacter") de
+  // rediriger vers un onglet précis de l'espace client.
+  useEffect(() => {
+    if (initialClientPage) setClientPage(initialClientPage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialClientPage]);
 
   return (
     <DashboardLayout clientPage={clientPage} setClientPage={setClientPage} setPage={setPage} openModal={openModal}>
@@ -1493,6 +1710,7 @@ export function ClientSpace({ setPage, openModal }: { setPage: (p: Page) => void
       {clientPage === "favorites" && <ClientFavoritesPage openModal={openModal} />}
       {clientPage === "subscription" && <ClientSubscriptionPage openModal={openModal} />}
       {clientPage === "client-profile" && <ClientProfilePage openModal={openModal} />}
+      {clientPage === "support" && <ClientSupportPage openModal={openModal} />}
     </DashboardLayout>
   );
 }
