@@ -485,7 +485,7 @@ function ClientRequestDetailPage({ setClientPage, openModal, selectedRequestId }
   const reqId = selectedRequestId ?? "";
   const { data: reqRes, loading: reqLoading, error: reqError, refetch: reqRefetch } = useFetch(() => demandesApi.getOne(reqId), [reqId]);
   const { data: devisRes, loading: devisLoading, setData: setDevisData } = useFetch(() => demandesApi.getDevis(reqId), [reqId]);
-  const { data: propRes, loading: propLoading } = useFetch(() => demandesApi.getPropositions(reqId), [reqId]);
+  const { data: propRes, loading: propLoading, refetch: propRefetch } = useFetch(() => demandesApi.getPropositions(reqId), [reqId]);
 
   const req: Demande | null = reqRes?.data ?? null;
   const quotes: DevisItem[] = devisRes?.data ?? [];
@@ -536,6 +536,20 @@ function ClientRequestDetailPage({ setClientPage, openModal, selectedRequestId }
       setClientPage("requests");
     } catch { toast.error("Impossible d'annuler la demande."); }
     finally { setAnnulerLoading(false); }
+  };
+
+  // PUT /demandes/{id}/propositions/{propositionId}/selectionner — le client
+  // choisit l'un des artisans qui ont été proposés pour sa demande.
+  const selectProposition = async (propositionId: string) => {
+    setActionLoading(`select-${propositionId}`);
+    try {
+      await demandesApi.selectionnerProposition(reqId, propositionId);
+      toast.success("Artisan sélectionné !");
+      reqRefetch();
+      propRefetch();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible de sélectionner cet artisan");
+    } finally { setActionLoading(null); }
   };
 
   if (!reqId) return null;
@@ -613,7 +627,16 @@ function ClientRequestDetailPage({ setClientPage, openModal, selectedRequestId }
                         <p className="font-semibold text-[#242421] text-xs">{p.artisan?.prenom} {p.artisan?.nom}</p>
                         <p className="text-[#5a5a57] text-xs">{relativeTime(p.created_at)}</p>
                       </div>
-                      <StatusBadge status={p.statut} />
+                      {p.statut === "proposee" ? (
+                        <button
+                          onClick={() => selectProposition(p.id_proposition)}
+                          disabled={actionLoading !== null}
+                          className="text-xs font-bold bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] px-3 py-1.5 rounded-lg disabled:opacity-50 flex items-center gap-1 shrink-0">
+                          {actionLoading === `select-${p.id_proposition}` ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Sélectionner
+                        </button>
+                      ) : (
+                        <StatusBadge status={p.statut} />
+                      )}
                     </div>
                   ))}
                 </div>

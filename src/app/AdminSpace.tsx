@@ -2404,7 +2404,7 @@ function AdminRolesPage() {
           <div className="bg-white rounded-xl shadow-sm border border-[#242421]/5 overflow-hidden">
             <div className="px-4 py-3 border-b border-[#e9eae5]">
               <p className="font-bold text-[#242421] text-sm">Matrice des permissions</p>
-              <p className="text-xs text-[#5a5a57] mt-0.5">Cliquez une case pour activer/désactiver la permission pour ce rôle.</p>
+              <p className="text-xs text-[#5a5a57] mt-0.5">Cliquez une case pour activer/désactiver la permission — enregistrement instantané, pas de bouton "Enregistrer" séparé.</p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">

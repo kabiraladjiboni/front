@@ -738,11 +738,11 @@ export const artisansApi = {
   list: (params?: { categorie_id?: string; page?: number }) =>
     api.get<{ data: PublicArtisan[] }>(`/artisans${buildQuery(params)}`),
 
-  // GET /artisans/{id} — profil public riche (ArtisanPublicResource) : certifications,
-  // réalisations, badges et catégories sont déjà inclus dans la réponse, il n'existe
-  // pas d'endpoints séparés pour les récupérer individuellement côté public.
-  getOne: (id: string) => api.get<{ data: PublicArtisanProfil }>(`/artisans/${id}`),
-  getProfil: (id: string) => api.get<{ data: PublicArtisanProfil }>(`/artisans/${id}`),
+  // GET /artisans/{id}/profil — profil public riche (ArtisanPublicResource) :
+  // certifications, réalisations, badges et catégories inclus dans la réponse.
+  // Chemin confirmé via Swagger (le simple "/artisans/{id}" n'existe pas).
+  getOne: (id: string) => api.get<{ data: PublicArtisanProfil }>(`/artisans/${id}/profil`),
+  getProfil: (id: string) => api.get<{ data: PublicArtisanProfil }>(`/artisans/${id}/profil`),
 
   // Avis publics d'un artisan — GET /artisans/{id}/avis
   getReviews: (id: string) => api.get<{ data: PublicReview[] }>(`/artisans/${id}/avis`),
@@ -768,12 +768,13 @@ export const artisansApi = {
   // la commission plateforme.
   monSolde: () => api.get<{ data: { solde: number; total_missions_reussies?: number; commission_totale?: number } }>("/artisans/me/solde"),
 
-  // PUT /admin/artisans/{artisan}/statut — { statut: "verifie"|"rejete", motif? }
+  // PUT /admin/artisans/{artisan}/statut — { statut_verification: "verifie"|"rejete", motif? }
   // Le motif est obligatoire côté backend en cas de rejet (renvoyé à l'artisan).
+  // Champ confirmé "statut_verification" (et non "statut") d'après l'erreur backend réelle.
   updateStatus: (id: string, statut: "verifie" | "rejete", motif?: string) =>
-    api.put<{ data: PublicArtisanProfil }>(`/admin/artisans/${id}/statut`, { statut, ...(motif ? { motif } : {}) }),
+    api.put<{ data: PublicArtisanProfil }>(`/admin/artisans/${id}/statut`, { statut_verification: statut, ...(motif ? { motif } : {}) }),
 
-  // PUT /artisans/{id} (propriétaire uniquement) — multipart si `photo` fourni
+  // PUT /artisans/{id}/profil (propriétaire uniquement) — multipart si `photo` fourni
   updateProfile: (id: string, data: {
     biographie?: string;
     ville?: string;
@@ -794,9 +795,9 @@ export const artisansApi = {
         if (typeof v === "boolean") { form.append(k, v ? "1" : "0"); return; }
         form.append(k, v instanceof File ? v : String(v));
       });
-      return api.upload<{ data: PublicArtisanProfil }>(`/artisans/${id}`, form, "PUT");
+      return api.upload<{ data: PublicArtisanProfil }>(`/artisans/${id}/profil`, form, "PUT");
     }
-    return api.put<{ data: PublicArtisanProfil }>(`/artisans/${id}`, data);
+    return api.put<{ data: PublicArtisanProfil }>(`/artisans/${id}/profil`, data);
   },
 
   // Pas de route pour qu'un artisan crée un "service" indépendant du catalogue
@@ -804,31 +805,33 @@ export const artisansApi = {
   addService: (_data: { categorie_id: string; titre: string; description?: string; tarif?: number; unite?: string }) =>
     unsupported("L'ajout d'un service personnalisé par l'artisan"),
 
-  // POST /artisans/{id}/certifications — multipart: intitule, organisme, justificatif, date_obtention
+  // POST /artisans/{id}/profil/certifications — multipart: intitule, organisme, justificatif, date_obtention
   addCertification: (id: string, form: FormData) =>
-    api.upload<{ data: ArtisanCertification }>(`/artisans/${id}/certifications`, form),
-  // DELETE /artisans/{id}/certifications/{certifId}
+    api.upload<{ data: ArtisanCertification }>(`/artisans/${id}/profil/certifications`, form),
+  // DELETE /artisans/{id}/profil/certifications/{certifId}
   deleteCertification: (id: string, certifId: string) =>
-    api.delete<{ message: string }>(`/artisans/${id}/certifications/${certifId}`),
+    api.delete<{ message: string }>(`/artisans/${id}/profil/certifications/${certifId}`),
 
-  // POST /artisans/{id}/realisations — multipart: titre, description, photos[], date_realisation
+  // POST /artisans/{id}/profil/realisations — multipart: titre, description, photos[], date_realisation
   addRealisation: (id: string, form: FormData) =>
-    api.upload<{ data: ArtisanRealisation }>(`/artisans/${id}/realisations`, form),
-  // DELETE /artisans/{id}/realisations/{realId}
+    api.upload<{ data: ArtisanRealisation }>(`/artisans/${id}/profil/realisations`, form),
+  // DELETE /artisans/{id}/profil/realisations/{realId}
   deleteRealisation: (id: string, realId: string) =>
-    api.delete<{ message: string }>(`/artisans/${id}/realisations/${realId}`),
+    api.delete<{ message: string }>(`/artisans/${id}/profil/realisations/${realId}`),
 
-  // Réservé admin (permission artisans.valider) — POST/DELETE /admin/artisans/{id}/badges
+  // POST/DELETE /artisans/{id}/profil/badges — réservé admin/agent côté backend,
+  // mais PAS sous le préfixe /admin/ (chemin confirmé via Swagger).
   addBadge: (id: string, badgeId: string) =>
-    api.post<{ message: string }>(`/admin/artisans/${id}/badges`, { id_badge: badgeId }),
+    api.post<{ message: string }>(`/artisans/${id}/profil/badges`, { id_badge: badgeId }),
   deleteBadge: (id: string, badgeId: string) =>
-    api.delete<{ message: string }>(`/admin/artisans/${id}/badges/${badgeId}`),
+    api.delete<{ message: string }>(`/artisans/${id}/profil/badges/${badgeId}`),
 
-  // Réservé admin — POST (pas PUT) /admin/artisans/{id}/categories, body { categories: uuid[] }
+  // GET/PUT /artisans/{id}/profil/categories — PUT (pas POST) pour assigner,
+  // réservé admin côté backend. Chemins confirmés via Swagger.
   updateCategories: (id: string, categorieIds: string[]) =>
-    api.post<{ message: string; data: { id: string; nom: string }[] }>(`/admin/artisans/${id}/categories`, { categories: categorieIds }),
+    api.put<{ message: string; data: { id: string; nom: string }[] }>(`/artisans/${id}/profil/categories`, { categories: categorieIds }),
   listAdminCategories: (id: string) =>
-    api.get<{ data: { id: string; nom: string }[] }>(`/admin/artisans/${id}/categories`),
+    api.get<{ data: { id: string; nom: string }[] }>(`/artisans/${id}/profil/categories`),
 };
 
 // ─── Admin — Validation des artisans ───────────────────────────────────────────
@@ -894,15 +897,16 @@ export const demandesApi = {
   annuler: (id: string) => api.put<{ data: Demande }>(`/demandes/${id}/annuler`, {}),
 
   // GET /demandes/{id}/artisans — liste des propositions (Parcours A, côté client)
-  getPropositions: (id: string) => api.get<{ data: Proposition[] }>(`/demandes/${id}/artisans`),
+  // GET /demandes/{id}/propositions — propositions d'artisans pour cette demande
+  getPropositions: (id: string) => api.get<{ data: Proposition[] }>(`/demandes/${id}/propositions`),
 
-  // PUT /demandes/{id}/artisans/{propositionId}/selectionner
+  // PUT /demandes/{id}/propositions/{propositionId}/selectionner
   selectionnerProposition: (id: string, propositionId: string) =>
-    api.put<{ data: Proposition }>(`/demandes/${id}/artisans/${propositionId}/selectionner`, {}),
+    api.put<{ data: Proposition }>(`/demandes/${id}/propositions/${propositionId}/selectionner`, {}),
 
-  // POST /demandes/{id}/solliciter-artisan — sollicitation directe (client Premium)
+  // POST /demandes/{id}/solliciter — sollicitation directe (client Premium)
   solliciter: (id: string, artisanId: string) =>
-    api.post<{ data: Proposition }>(`/demandes/${id}/solliciter-artisan`, { id_artisan: artisanId }),
+    api.post<{ data: Proposition }>(`/demandes/${id}/solliciter`, { id_artisan: artisanId }),
 
   // GET /demandes/{id}/devis — devis reçus (Parcours B, côté client)
   getDevis: (id: string) => api.get<{ data: DevisItem[] }>(`/demandes/${id}/devis`),
@@ -937,11 +941,13 @@ export const adminDemandesApi = {
   list: () => api.get<{ data: Demande[] }>("/admin/demandes"),
   updateStatut: (id: string, statut: StatutDemande) =>
     api.put<{ data: Demande }>(`/admin/demandes/${id}/statut`, { statut }),
-  getPropositions: (id: string) => api.get<{ data: Proposition[] }>(`/admin/demandes/${id}/artisans`),
+  // GET/POST/DELETE /admin/demandes/{id}/propositions — chemin confirmé via
+  // le Swagger déployé (et non "/artisans" comme précédemment codé).
+  getPropositions: (id: string) => api.get<{ data: Proposition[] }>(`/admin/demandes/${id}/propositions`),
   addProposition: (id: string, artisanId: string) =>
-    api.post<{ data: Proposition }>(`/admin/demandes/${id}/artisans`, { id_artisan: artisanId }),
+    api.post<{ data: Proposition }>(`/admin/demandes/${id}/propositions`, { id_artisan: artisanId }),
   deleteProposition: (id: string, propositionId: string) =>
-    api.delete<{ message: string }>(`/admin/demandes/${id}/artisans/${propositionId}`),
+    api.delete<{ message: string }>(`/admin/demandes/${id}/propositions/${propositionId}`),
   getDevis: (id: string) => api.get<{ data: DevisItem[] }>(`/admin/demandes/${id}/devis`),
   createMission: (id: string, data: { id_devis?: string; date_debut?: string; garantie?: string; montant_final?: number }) =>
     api.post<{ data: Mission }>(`/admin/demandes/${id}/mission`, data),
@@ -1185,12 +1191,15 @@ export const partenairesApi = {
 };
 
 export const adminPartenairesApi = {
-  // GET /admin/partenaires — filtrable par statut de validation
+  // GET /admin/partenaires — filtrable par statut de validation.
+  // Par analogie avec /admin/artisans (statut_verification), le champ du
+  // modèle Partenaire est "statut_validation" — utilisé ici pour le filtre
+  // ET pour le PUT, plutôt qu'un "statut" générique.
   list: (statut?: "en_attente" | "valide" | "rejete") =>
-    api.get<{ data: Partenaire[] }>(`/admin/partenaires${buildQuery({ statut })}`),
+    api.get<{ data: Partenaire[] }>(`/admin/partenaires${buildQuery({ statut_validation: statut })}`),
   // PUT /admin/partenaires/{id}/statut — valide/rejette une société partenaire
   updateStatus: (id: string, statut: "valide" | "rejete") =>
-    api.put<{ data: Partenaire }>(`/admin/partenaires/${id}/statut`, { statut }),
+    api.put<{ data: Partenaire }>(`/admin/partenaires/${id}/statut`, { statut_validation: statut }),
 };
 
 // ─── Recherche globale ──────────────────────────────────────────────────────────
