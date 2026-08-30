@@ -672,8 +672,13 @@ export const usersApi = {
   me: () => authApi.me(),
   // PUT /users/me — nom, prenom, telephone, ville. L'email n'est JAMAIS
   // modifiable via cette route (passer par requestEmailChange ci-dessous).
-  updateMe: (data: Partial<{ nom: string; prenom: string; telephone: string; ville: string }>) =>
-    api.put<{ data: AuthUser }>("/users/me", data),
+  // Confirmé Swagger : multipart/form-data (pas JSON) — d'où l'utilisation de
+  // api.upload avec method-spoofing, comme pour uploadAvatar.
+  updateMe: (data: Partial<{ nom: string; prenom: string; telephone: string; ville: string }>) => {
+    const form = new FormData();
+    Object.entries(data).forEach(([k, v]) => { if (v !== undefined && v !== null) form.append(k, v); });
+    return api.upload<{ data: AuthUser }>("/users/me", form, "PUT");
+  },
   // PUT /users/me/photo — multipart, valable pour tous les rôles (pas
   // seulement artisan, contrairement à artisansApi.updateProfile).
   uploadAvatar: (file: File) => {
