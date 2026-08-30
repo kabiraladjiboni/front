@@ -10,7 +10,7 @@ import {
   Wrench, X,
 } from "lucide-react";
 import { Page, OpenModal, inputBase, inputNormal, inputError, FieldError, FormInput, FormTextarea, PrimaryBtn, SimpleModal } from "./shared";
-import { missionsApi, demandesApi, artisansApi, dashboardApi, conversationsApi, avisApi, Mission, Proposition, DevisItem, PublicArtisanProfil, PublicReview, CatalogueItem, Certification, DashboardArtisan, ConversationSummary, ConversationMessage, ApiError } from "./api";
+import { missionsApi, demandesApi, artisansApi, dashboardApi, conversationsApi, avisApi, usersApi, Mission, Proposition, DevisItem, PublicArtisanProfil, PublicReview, CatalogueItem, Certification, DashboardArtisan, ConversationSummary, ConversationMessage, ApiError } from "./api";
 import { LoadingState, EmptyState, ErrorState, ApiWarning, StatusBadge, relativeTime, useFetch } from "./ui-components";
 import { AppContext } from "./useAppStore";
 
@@ -938,7 +938,7 @@ function ArtisanReviewsPage() {
             <p className="text-[#5a5a57] font-semibold">Aucun avis pour l{"'"}instant</p>
             <p className="text-[#5a5a57] text-sm mt-1">Les avis apparaîtront ici après vos premières missions.</p>
           </div>
-        ) : reviews.map((r) => <ArtisanReviewCard key={r.id} review={r} onReplied={refetch} />)}
+        ) : reviews.map((r) => <ArtisanReviewCard key={r.id_avis} review={r} onReplied={refetch} />)}
       </div>
     </div>
   );
@@ -954,7 +954,7 @@ function ArtisanReviewCard({ review, onReplied }: { review: PublicReview; onRepl
     if (!text.trim()) return;
     setSaving(true);
     try {
-      await avisApi.repondre(review.id, text.trim());
+      await avisApi.repondre(review.id_avis, text.trim());
       toast.success("Votre réponse a été publiée !");
       setReplying(false);
       onReplied();
@@ -974,10 +974,10 @@ function ArtisanReviewCard({ review, onReplied }: { review: PublicReview; onRepl
       </div>
       {review.commentaire && <p className="text-[#5a5a57] text-sm leading-relaxed">{review.commentaire}</p>}
 
-      {review.reponse ? (
+      {review.reponse_artisan ? (
         <div className="mt-4 ml-4 pl-4 border-l-2 border-[#b6f022] bg-[#f8f9f4] rounded-r-xl p-3">
           <p className="text-xs font-bold text-[#242421] mb-1">Votre réponse</p>
-          <p className="text-sm text-[#5a5a57]">{review.reponse}</p>
+          <p className="text-sm text-[#5a5a57]">{review.reponse_artisan}</p>
         </div>
       ) : replying ? (
         <div className="mt-4 space-y-2">
@@ -1003,8 +1003,8 @@ function ArtisanReviewCard({ review, onReplied }: { review: PublicReview; onRepl
 // `authApi.me()` (pour l'ID) puis `artisansApi.getOne(id)` (profil public
 // riche, qui contient déjà certifications/réalisations — pas de routes
 // séparées pour les lister). L'avatar est mis à jour via
-// `artisansApi.updateProfile(id, {photo})`, pas `usersApi.uploadAvatar`
-// (qui n'a pas de route pour les artisans).
+// `usersApi.uploadAvatar` (PUT /users/me/photo, valable pour tous les rôles) —
+// PUT /artisans/{id}/profil n'accepte pas de photo (confirmé Swagger).
 function ArtisanProfilePage() {
   const store = useContext(AppContext);
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -1067,7 +1067,7 @@ function ArtisanProfilePage() {
     if (file.size > 5 * 1024 * 1024) { toast.error("Avatar trop lourd (max 5 Mo)"); return; }
     setAvatarLoading(true);
     try {
-      await artisansApi.updateProfile(profile.id, { photo: file });
+      await usersApi.uploadAvatar(file);
       await store?.refreshUser?.();
       profileRefetch();
       toast.success("Photo mise à jour !");
@@ -1360,21 +1360,21 @@ function ArtisanRevenuePage() {
       {!loading && !error && solde && (
         <div className="grid sm:grid-cols-2 gap-4">
           <div className="bg-[#386f21] rounded-2xl p-6 text-white">
-            <p className="text-xs font-semibold text-white/70 uppercase tracking-wide mb-2">Solde disponible</p>
-            <p className="font-display font-black text-3xl">{solde.solde.toLocaleString("fr-FR")} FCFA</p>
+            <p className="text-xs font-semibold text-white/70 uppercase tracking-wide mb-2">Solde net disponible</p>
+            <p className="font-display font-black text-3xl">{solde.solde_net.toLocaleString("fr-FR")} FCFA</p>
           </div>
-          {solde.total_missions_reussies != null && (
-            <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#242421]/5">
-              <p className="text-xs font-semibold text-[#5a5a57] uppercase tracking-wide mb-2">Missions réussies payées</p>
-              <p className="font-display font-black text-3xl text-[#242421]">{solde.total_missions_reussies}</p>
-            </div>
-          )}
-          {solde.commission_totale != null && (
-            <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#242421]/5 sm:col-span-2">
-              <p className="text-xs font-semibold text-[#5a5a57] uppercase tracking-wide mb-2">Commission plateforme prélevée</p>
-              <p className="font-display font-black text-2xl text-[#242421]">{solde.commission_totale.toLocaleString("fr-FR")} FCFA</p>
-            </div>
-          )}
+          <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#242421]/5">
+            <p className="text-xs font-semibold text-[#5a5a57] uppercase tracking-wide mb-2">Paiements de missions reçus</p>
+            <p className="font-display font-black text-3xl text-[#242421]">{solde.nombre_paiements}</p>
+          </div>
+          <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#242421]/5">
+            <p className="text-xs font-semibold text-[#5a5a57] uppercase tracking-wide mb-2">Total brut encaissé</p>
+            <p className="font-display font-black text-2xl text-[#242421]">{solde.total_brut.toLocaleString("fr-FR")} FCFA</p>
+          </div>
+          <div className="bg-white rounded-2xl p-6 shadow-sm border border-[#242421]/5">
+            <p className="text-xs font-semibold text-[#5a5a57] uppercase tracking-wide mb-2">Commission plateforme prélevée</p>
+            <p className="font-display font-black text-2xl text-[#242421]">{solde.total_commission.toLocaleString("fr-FR")} FCFA</p>
+          </div>
         </div>
       )}
 

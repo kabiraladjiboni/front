@@ -172,14 +172,15 @@ export type ProfilBadge = ArtisanBadge;
 export type ProfilCertification = ArtisanCertification;
 
 export interface PublicReview {
-  id: string;
+  id_avis: string;
   note: number;
   commentaire: string | null;
   date_avis: string | null;
   created_at: string;
   client?: { nom: string | null; prenom: string | null } | null;
-  // POST /avis/{avis}/reponse — réponse publique de l'artisan à cet avis, si déjà répondu.
-  reponse?: string | null;
+  // Champs confirmés Swagger : "reponse_artisan" (pas "reponse") + "date_reponse".
+  reponse_artisan?: string | null;
+  date_reponse?: string | null;
 }
 
 // ─── Blog ─────────────────────────────────────────────────────────────────────
@@ -682,16 +683,14 @@ export const usersApi = {
   },
   // PUT /users/me/email — { email } : envoie un code à 6 chiffres à la
   // NOUVELLE adresse (preuve de possession) ; le compte est bloqué tant que
-  // le changement n'est pas confirmé.
-  // ⚠️ Nom du champ body à vérifier contre la doc Swagger déployée
-  // (https://benin-artisan.monkoin.com/api/documentation) — supposé "email".
+  // le changement n'est pas confirmé. Champ "email" confirmé Swagger.
   requestEmailChange: (nouvelEmail: string) =>
     api.put<{ message: string }>("/users/me/email", { email: nouvelEmail }),
-  // PUT /users/me/email/confirmer — { code } : valide le code à 6 chiffres
-  // et applique le changement. Le code n'est accepté que pour l'adresse
-  // exacte à laquelle il a été envoyé.
-  confirmEmailChange: (code: string) =>
-    api.put<{ data: AuthUser }>("/users/me/email/confirmer", { code }),
+  // PUT /users/me/email/confirmer — { email, code } : valide le code à 6
+  // chiffres et applique le changement. Swagger confirme que "email" est
+  // requis en plus du code (pas seulement le code).
+  confirmEmailChange: (email: string, code: string) =>
+    api.put<{ message: string }>("/users/me/email/confirmer", { email, code }),
   // Pas de self-delete : la "suppression" (soft delete) est réservée à
   // l'admin via adminApi.updateUserStatus(id, "supprime").
   deleteMe: () => unsupported("La suppression de compte par soi-même (réservé à l'admin)"),
@@ -766,13 +765,13 @@ export const artisansApi = {
     api.get<{ data: Proposition[] }>(`/artisans/me/propositions${buildQuery({ statut })}`),
   // GET /artisans/me/solde — somme des paiements de missions réussis, moins
   // la commission plateforme.
-  monSolde: () => api.get<{ data: { solde: number; total_missions_reussies?: number; commission_totale?: number } }>("/artisans/me/solde"),
+  // GET /artisans/me/solde — champs confirmés Swagger : total_brut, total_commission, solde_net, nombre_paiements.
+  monSolde: () => api.get<{ data: { total_brut: number; total_commission: number; solde_net: number; nombre_paiements: number } }>("/artisans/me/solde"),
 
-  // PUT /admin/artisans/{artisan}/statut — { statut_verification: "verifie"|"rejete", motif? }
-  // Le motif est obligatoire côté backend en cas de rejet (renvoyé à l'artisan).
-  // Champ confirmé "statut_verification" (et non "statut") d'après l'erreur backend réelle.
+  // PUT /admin/artisans/{artisan}/statut — { statut_verification: "verifie"|"rejete", motif_rejet? }
+  // Champ confirmé "motif_rejet" (et non "motif") d'après le schéma Swagger réel.
   updateStatus: (id: string, statut: "verifie" | "rejete", motif?: string) =>
-    api.put<{ data: PublicArtisanProfil }>(`/admin/artisans/${id}/statut`, { statut_verification: statut, ...(motif ? { motif } : {}) }),
+    api.put<{ data: PublicArtisanProfil }>(`/admin/artisans/${id}/statut`, { statut_verification: statut, ...(motif ? { motif_rejet: motif } : {}) }),
 
   // PUT /artisans/{id}/profil (propriétaire uniquement) — multipart si `photo` fourni
   updateProfile: (id: string, data: {
@@ -783,22 +782,9 @@ export const artisansApi = {
     annees_experience?: number;
     zone_intervention?: string;
     disponibilite?: boolean;
-    photo?: File;
-  }) => {
-    if (data.photo) {
-      const form = new FormData();
-      Object.entries(data).forEach(([k, v]) => {
-        if (v === undefined) return;
-        // Laravel valide `disponibilite` avec la règle "boolean", qui n'accepte
-        // que true/false/1/0/"1"/"0" — pas les chaînes "true"/"false" que
-        // produirait String(v) ; on normalise donc explicitement en "1"/"0".
-        if (typeof v === "boolean") { form.append(k, v ? "1" : "0"); return; }
-        form.append(k, v instanceof File ? v : String(v));
-      });
-      return api.upload<{ data: PublicArtisanProfil }>(`/artisans/${id}/profil`, form, "PUT");
-    }
-    return api.put<{ data: PublicArtisanProfil }>(`/artisans/${id}/profil`, data);
-  },
+  }) => api.put<{ data: PublicArtisanProfil }>(`/artisans/${id}/profil`, data),
+  // Note (Swagger confirmé) : PUT /artisans/{id}/profil n'accepte PAS de photo.
+  // Pour changer la photo (tout rôle confondu) : usersApi.uploadAvatar → PUT /users/me/photo.
 
   // Pas de route pour qu'un artisan crée un "service" indépendant du catalogue
   // global de prestations — le catalogue est géré par l'admin uniquement.
@@ -1013,10 +999,12 @@ export const messagesApi = {
 // ─── Avis (admin) ───────────────────────────────────────────────────────────────
 
 export const adminAvisApi = {
-  // GET /artisans/{id}/avis pour le public — ceci est la vue admin :
-  list: (params?: { statut?: string }) => api.get<{ data: AdminAvis[] }>(`/admin/avis${buildQuery(params)}`),
-  // PUT /admin/avis/{id}/moderer — { statut_moderation: "en_attente"|"publie"|"masque" }
-  moderer: (id: string, statut_moderation: "en_attente" | "publie" | "masque") =>
+  // GET /admin/avis — liste tous les avis (aucun paramètre de filtre documenté)
+  list: () => api.get<{ data: AdminAvis[] }>("/admin/avis"),
+  // PUT /admin/avis/{id}/moderer — { statut_moderation: "publie"|"masque" }
+  // (Swagger confirme que "en_attente" n'est pas une valeur cible valide, c'est
+  // uniquement l'état initial avant toute modération.)
+  moderer: (id: string, statut_moderation: "publie" | "masque") =>
     api.put<{ data: AdminAvis }>(`/admin/avis/${id}/moderer`, { statut_moderation }),
 };
 
@@ -1116,32 +1104,39 @@ export const adminRolesApi = {
 };
 
 // ─── Paramètres de la plateforme ────────────────────────────────────────────────
+// Champs confirmés Swagger — très différents de ce qui avait été deviné :
+// deux booléens séparés paiement_mobile_active/paiement_carte_active (pas un
+// tableau moyens_paiement_actifs), "double_auth_active" (pas "activation_2fa"),
+// et la réponse n'est PAS enveloppée dans "data" (contrairement à la plupart
+// des autres endpoints).
 
 export interface ParametresPublic {
-  nom_plateforme: string;
+  nom_plateforme: string | null;
   slogan: string | null;
-  moyens_paiement_actifs: string[];
+  email_contact: string | null;
+  paiement_mobile_active: boolean;
+  paiement_carte_active: boolean;
 }
 
 export interface ParametresAdmin extends ParametresPublic {
-  email_contact: string | null;
   notifications_email: boolean;
   notifications_push: boolean;
   notifications_sms: boolean;
-  activation_2fa: boolean;
+  double_auth_active: boolean;
 }
 
 export const parametresApi = {
-  // GET /parametres — version publique, quasi-statique → mise en cache
-  get: () => cachedGet("parametres:public", () => api.get<{ data: ParametresPublic }>("/parametres")),
+  // GET /parametres — version publique, quasi-statique → mise en cache.
+  // Réponse non enveloppée dans "data" (confirmé Swagger).
+  get: () => cachedGet("parametres:public", () => api.get<ParametresPublic>("/parametres")),
 };
 
 export const adminParametresApi = {
   // GET /admin/parametres — version complète (+ contact, notifications, 2FA)
-  get: () => api.get<{ data: ParametresAdmin }>("/admin/parametres"),
-  // PUT /admin/parametres — sauvegarde la config complète
+  get: () => api.get<ParametresAdmin>("/admin/parametres"),
+  // PUT /admin/parametres — les champs non fournis conservent leur valeur actuelle
   update: (data: Partial<ParametresAdmin>) =>
-    api.put<{ data: ParametresAdmin }>("/admin/parametres", data).then((res) => {
+    api.put<ParametresAdmin>("/admin/parametres", data).then((res) => {
       invalidateCache("parametres:");
       return res;
     }),
@@ -1166,40 +1161,48 @@ export const adminJournalApi = {
 };
 
 // ─── Société partenaire ────────────────────────────────────────────────────────
+// Schéma confirmé par le Swagger réel — très différent de ce qui avait été
+// deviné initialement (pas de "zones"/"materiaux" en tableaux, pas de "contact"
+// unique ; statuts au féminin "validee"/"rejetee").
+
+export type StatutValidationPartenaire = "en_attente" | "validee" | "rejetee";
 
 export interface Partenaire {
-  id_utilisateur: string;
+  id: string;
   raison_sociale: string;
-  contact: string | null;
-  zones: string[] | null;
-  materiaux: string[] | null;
-  statut_validation: "en_attente" | "valide" | "rejete";
-  created_at?: string;
+  type_equipements_fournis: string | null;
+  zone_couverture: string | null;
+  statut_validation: StatutValidationPartenaire;
+  mode_creation?: string;
+  email: string | null;
+  telephone: string | null;
 }
 
 export const partenairesApi = {
   // GET /partenaires/me — son propre profil d'entreprise
   me: () => api.get<{ data: Partenaire }>("/partenaires/me"),
-  // PUT /partenaires/me — modification du profil
-  updateMe: (data: Partial<{ raison_sociale: string; contact: string; zones: string[]; materiaux: string[] }>) =>
+  // PUT /partenaires/me — modification du profil (champs confirmés Swagger)
+  updateMe: (data: Partial<{ raison_sociale: string; type_equipements_fournis: string; zone_couverture: string }>) =>
     api.put<{ data: Partenaire }>("/partenaires/me", data),
-  // POST /partenaires/me/documents — multipart : document justificatif
-  // (registre de commerce, assurance...)
-  addDocument: (form: FormData) => api.upload<{ message: string }>("/partenaires/me/documents", form),
+  // POST /partenaires/me/documents — { type_document: registre_commerce|assurance|autre, fichier }
+  addDocument: (typeDocument: "registre_commerce" | "assurance" | "autre", fichier: File) => {
+    const form = new FormData();
+    form.append("type_document", typeDocument);
+    form.append("fichier", fichier);
+    return api.upload<{ data: { id_document: string; type_document: string; nom_original: string; created_at: string } }>("/partenaires/me/documents", form);
+  },
   // GET /partenaires/me/devis — historique consolidé de tous ses devis
   mesDevis: () => api.get<{ data: EquipementDevis[] }>("/partenaires/me/devis"),
 };
 
 export const adminPartenairesApi = {
-  // GET /admin/partenaires — filtrable par statut de validation.
-  // Par analogie avec /admin/artisans (statut_verification), le champ du
-  // modèle Partenaire est "statut_validation" — utilisé ici pour le filtre
-  // ET pour le PUT, plutôt qu'un "statut" générique.
-  list: (statut?: "en_attente" | "valide" | "rejete") =>
+  // GET /admin/partenaires — filtre "statut_validation", valeurs en_attente/validee/rejetee
+  list: (statut?: StatutValidationPartenaire) =>
     api.get<{ data: Partenaire[] }>(`/admin/partenaires${buildQuery({ statut_validation: statut })}`),
-  // PUT /admin/partenaires/{id}/statut — valide/rejette une société partenaire
-  updateStatus: (id: string, statut: "valide" | "rejete") =>
-    api.put<{ data: Partenaire }>(`/admin/partenaires/${id}/statut`, { statut_validation: statut }),
+  // PUT /admin/partenaires/{id}/statut — champ body "statut" (PAS "statut_validation"
+  // malgré le nom du filtre GET — confirmé Swagger), valeurs validee/rejetee.
+  updateStatus: (id: string, statut: "validee" | "rejetee") =>
+    api.put<{ data: Partenaire }>(`/admin/partenaires/${id}/statut`, { statut }),
 };
 
 // ─── Recherche globale ──────────────────────────────────────────────────────────
@@ -1226,7 +1229,6 @@ export interface Paiement {
   methode: "mtn" | "moov" | "carte";
   montant: number;
   statut: StatutPaiement;
-  checkout_url?: string | null;
   id_mission?: string | null;
   id_abonnement?: string | null;
   created_at: string;
@@ -1234,13 +1236,14 @@ export interface Paiement {
 
 export const paiementsApi = {
   // POST /paiements — { type, methode, id_mission? | id_abonnement? }
-  // → renvoie checkout_url à ouvrir côté frontend pour finaliser le paiement.
+  // Réponse confirmée Swagger : { message, data, checkout_url } — checkout_url
+  // est un champ RACINE de la réponse, PAS imbriqué dans `data`.
   create: (data: {
     type: "mission" | "abonnement";
     methode: "mtn" | "moov" | "carte";
     id_mission?: string;
     id_abonnement?: string;
-  }) => api.post<{ data: Paiement }>("/paiements", data),
+  }) => api.post<{ message: string; data: Paiement; checkout_url?: string }>("/paiements", data),
   // GET /paiements/{id} — propriétaire ou admin autorisé
   getOne: (id: string) => api.get<{ data: Paiement }>(`/paiements/${id}`),
   // POST /paiements/{id}/rembourser — client (mission en litige) ou admin (sans restriction)
@@ -1252,7 +1255,7 @@ export const paiementsApi = {
 export const adminPaiementsApi = {
   // GET /admin/paiements/commissions — total transactions + commissions perçues
   commissions: () =>
-    api.get<{ data: { total_transactions: number; total_commissions: number } }>("/admin/paiements/commissions"),
+    api.get<{ data: { total_transactions: number; total_commissions: number; nombre_paiements: number } }>("/admin/paiements/commissions"),
 };
 
 // ─── Abonnements Premium ────────────────────────────────────────────────────────
@@ -1272,14 +1275,16 @@ export interface Abonnement {
 export const abonnementsApi = {
   // GET /abonnements/me — abonnement actuel (plan, dates, statut calculé) + historique
   me: () => api.get<{ data: Abonnement | null; historique?: Abonnement[] }>("/abonnements/me"),
-  // POST /abonnements — { offre, methode_paiement } → initie un paiement
-  // FedaPay ; l'abonnement devient actif à la confirmation du paiement.
+  // POST /abonnements — { offre, methode_paiement } → initie un paiement FedaPay.
+  // Par cohérence avec POST /paiements, checkout_url est probablement aussi un
+  // champ racine (non confirmé par le Swagger pour cet endpoint précis, schéma
+  // de réponse non détaillé — à vérifier en test réel).
   souscrire: (offre: OffreAbonnement, methodePaiement: "mtn" | "moov" | "carte") =>
-    api.post<{ data: Abonnement; paiement?: Paiement }>("/abonnements", { offre, methode_paiement: methodePaiement }),
+    api.post<{ message?: string; data: Abonnement; checkout_url?: string }>("/abonnements", { offre, methode_paiement: methodePaiement }),
   // PUT /abonnements/{id} — change d'offre (mensuel <-> annuel), déclenche un
   // nouveau paiement pour la nouvelle période, sans proratisation.
   changerOffre: (id: string, offre: OffreAbonnement) =>
-    api.put<{ data: Abonnement; paiement?: Paiement }>(`/abonnements/${id}`, { offre }),
+    api.put<{ message?: string; data: Abonnement; checkout_url?: string }>(`/abonnements/${id}`, { offre }),
   // DELETE /abonnements/{id} — résilie, repasse immédiatement sur l'offre gratuite
   resilier: (id: string) => api.delete<{ message: string }>(`/abonnements/${id}`),
 };

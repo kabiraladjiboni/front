@@ -985,7 +985,7 @@ function ClientPaymentsPage({ openModal }: { openModal: OpenModal }) {
     try {
       const res = await paiementsApi.create({ type: "mission", methode, id_mission: missionId.trim() });
       setPayment(res.data);
-      if (res.data.checkout_url) { toast.success("Redirection vers le paiement..."); window.open(res.data.checkout_url, "_blank"); }
+      if (res.checkout_url) { toast.success("Redirection vers le paiement..."); window.open(res.checkout_url, "_blank"); }
       else toast.success("Paiement initié");
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Impossible d'initier le paiement");
@@ -1263,6 +1263,39 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
     } finally { setPwSaving(false); }
   };
 
+  // PUT /users/me/email puis PUT /users/me/email/confirmer — changement
+  // d'email en 2 étapes (code à 6 chiffres envoyé à la nouvelle adresse).
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [newEmail, setNewEmail] = useState("");
+  const [emailStep, setEmailStep] = useState<"ask" | "confirm">("ask");
+  const [emailCode, setEmailCode] = useState("");
+  const [emailSaving, setEmailSaving] = useState(false);
+
+  const requestEmail = async () => {
+    if (!newEmail.trim()) return;
+    setEmailSaving(true);
+    try {
+      await usersApi.requestEmailChange(newEmail.trim());
+      toast.success("Code envoyé à la nouvelle adresse !");
+      setEmailStep("confirm");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur lors de la demande");
+    } finally { setEmailSaving(false); }
+  };
+
+  const confirmEmail = async () => {
+    if (!emailCode.trim()) return;
+    setEmailSaving(true);
+    try {
+      await usersApi.confirmEmailChange(newEmail.trim(), emailCode.trim());
+      toast.success("Adresse email mise à jour !");
+      setEmailOpen(false); setEmailStep("ask"); setNewEmail(""); setEmailCode("");
+      await store?.refreshUser?.();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Code invalide ou expiré");
+    } finally { setEmailSaving(false); }
+  };
+
   if (meLoading && !me) return <LoadingState label="Chargement du profil..." />;
 
   const joinedYear = me ? new Date(me.date_creation).getFullYear() : "—";
@@ -1323,6 +1356,44 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
           <FormInput label="Nom" value={f.nom} onChange={(e) => setF({ ...f, nom: e.target.value })} />
           <FormInput label="Ville" value={f.ville} onChange={(e) => setF({ ...f, ville: e.target.value })} placeholder="Non renseignée" />
         </div>
+      </div>
+
+      {/* Email change — PUT /users/me/email puis /users/me/email/confirmer */}
+      <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5">
+        <button
+          onClick={() => setEmailOpen(!emailOpen)}
+          className="w-full flex items-center justify-between">
+          <div className="text-left">
+            <h2 className="font-bold text-[#242421] text-sm">Adresse email</h2>
+            <p className="text-xs text-[#5a5a57] mt-0.5">{me?.email}</p>
+          </div>
+          <ChevronRight className={`w-4 h-4 text-[#5a5a57] transition-transform ${emailOpen ? "rotate-90" : ""}`} />
+        </button>
+        {emailOpen && (
+          <div className="mt-4 pt-4 border-t border-[#e9eae5] space-y-3">
+            {emailStep === "ask" ? (
+              <>
+                <FormInput label="Nouvelle adresse email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="nouvelle@adresse.com" />
+                <button onClick={requestEmail} disabled={!newEmail.trim() || emailSaving}
+                  className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-4 py-2.5 rounded-xl text-sm disabled:opacity-50 flex items-center gap-2">
+                  {emailSaving && <Loader2 className="w-4 h-4 animate-spin" />} Envoyer le code de confirmation
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-[#5a5a57]">Code à 6 chiffres envoyé à <span className="font-semibold">{newEmail}</span></p>
+                <FormInput label="Code de confirmation" value={emailCode} onChange={(e) => setEmailCode(e.target.value)} placeholder="123456" />
+                <div className="flex gap-2">
+                  <button onClick={confirmEmail} disabled={!emailCode.trim() || emailSaving}
+                    className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-4 py-2.5 rounded-xl text-sm disabled:opacity-50 flex items-center gap-2">
+                    {emailSaving && <Loader2 className="w-4 h-4 animate-spin" />} Confirmer
+                  </button>
+                  <button onClick={() => setEmailStep("ask")} className="text-xs font-semibold text-[#5a5a57] px-3">Changer d{"'"}adresse</button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Password change */}
@@ -1573,7 +1644,7 @@ function ClientSubscriptionPage({ openModal }: { openModal: OpenModal }) {
     try {
       const nouvelleOffre = current.offre === "mensuel" ? "annuel" : "mensuel";
       const res = await abonnementsApi.changerOffre(current.id_abonnement, nouvelleOffre);
-      if (res.paiement?.checkout_url) window.open(res.paiement.checkout_url, "_blank");
+      if (res.checkout_url) window.open(res.checkout_url, "_blank");
       toast.success("Changement d'offre initié");
       refetch();
     } catch (err) {

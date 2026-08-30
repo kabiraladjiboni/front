@@ -209,9 +209,9 @@ function PartnerDashboard({ setPartnerPage, societe }: { setPartnerPage: (p: Par
           <p className="text-sm text-[#5a5a57] mt-0.5">Voici l{"'"}activité de votre espace partenaire</p>
         </div>
         {societe?.statut_validation && (
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold ${societe.statut_validation === "valide" ? "bg-[#b6f022]/20 text-[#386f21]" : societe.statut_validation === "rejete" ? "bg-red-50 text-red-600" : "bg-yellow-100 text-yellow-800"}`}>
+          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold ${societe.statut_validation === "validee" ? "bg-[#b6f022]/20 text-[#386f21]" : societe.statut_validation === "rejetee" ? "bg-red-50 text-red-600" : "bg-yellow-100 text-yellow-800"}`}>
             <BadgeCheck className="w-3.5 h-3.5" />
-            {societe.statut_validation === "valide" ? "Partenaire validé" : societe.statut_validation === "rejete" ? "Compte rejeté" : "Validation en attente"}
+            {societe.statut_validation === "validee" ? "Partenaire validé" : societe.statut_validation === "rejetee" ? "Compte rejeté" : "Validation en attente"}
           </span>
         )}
       </div>
@@ -437,15 +437,14 @@ function PartnerDeliveriesPage() {
 
 // ─── Partner Profile ──
 function PartnerProfilePage({ societe, refetch }: { societe: Partenaire | null; refetch: () => void }) {
-  const [f, setF] = useState({ raison_sociale: "", contact: "", zones: "", materiaux: "" });
+  const [f, setF] = useState({ raison_sociale: "", type_equipements_fournis: "", zone_couverture: "" });
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (societe) setF({
       raison_sociale: societe.raison_sociale || "",
-      contact: societe.contact || "",
-      zones: (societe.zones || []).join(", "),
-      materiaux: (societe.materiaux || []).join(", "),
+      type_equipements_fournis: societe.type_equipements_fournis || "",
+      zone_couverture: societe.zone_couverture || "",
     });
   }, [societe]);
 
@@ -454,9 +453,8 @@ function PartnerProfilePage({ societe, refetch }: { societe: Partenaire | null; 
     try {
       await partenairesApi.updateMe({
         raison_sociale: f.raison_sociale,
-        contact: f.contact,
-        zones: f.zones.split(",").map((z) => z.trim()).filter(Boolean),
-        materiaux: f.materiaux.split(",").map((m) => m.trim()).filter(Boolean),
+        type_equipements_fournis: f.type_equipements_fournis,
+        zone_couverture: f.zone_couverture,
       });
       toast.success("Profil mis à jour !");
       refetch();
@@ -465,8 +463,8 @@ function PartnerProfilePage({ societe, refetch }: { societe: Partenaire | null; 
     } finally { setSaving(false); }
   };
 
-  const statutLabel = societe?.statut_validation === "valide" ? ["Validé", "bg-[#b6f022]/20 text-[#386f21]"]
-    : societe?.statut_validation === "rejete" ? ["Rejeté", "bg-red-50 text-red-600"]
+  const statutLabel = societe?.statut_validation === "validee" ? ["Validé", "bg-[#b6f022]/20 text-[#386f21]"]
+    : societe?.statut_validation === "rejetee" ? ["Rejeté", "bg-red-50 text-red-600"]
     : ["En attente de validation", "bg-yellow-100 text-yellow-800"];
 
   return (
@@ -488,15 +486,16 @@ function PartnerProfilePage({ societe, refetch }: { societe: Partenaire | null; 
                 <BadgeCheck className="w-3 h-3" /> {statutLabel[0]}
               </span>
             </div>
+            {(societe?.email || societe?.telephone) && (
+              <p className="text-xs text-[#5a5a57] mt-1">{societe?.email}{societe?.email && societe?.telephone ? " · " : ""}{societe?.telephone}</p>
+            )}
           </div>
         </div>
 
         <div className="space-y-4">
           <FormInput label="Raison sociale" value={f.raison_sociale} onChange={(e) => setF({ ...f, raison_sociale: e.target.value })} />
-          <FormInput label="Contact" value={f.contact} onChange={(e) => setF({ ...f, contact: e.target.value })} placeholder="Nom, téléphone ou email de contact" />
-          <FormInput label="Zones d'intervention" value={f.zones} onChange={(e) => setF({ ...f, zones: e.target.value })} placeholder="Cotonou, Porto-Novo, Abomey-Calavi..." />
-          <FormInput label="Matériaux / équipements fournis" value={f.materiaux} onChange={(e) => setF({ ...f, materiaux: e.target.value })} placeholder="Séparés par des virgules" />
-          <p className="text-xs text-[#5a5a57] -mt-2">Séparez plusieurs valeurs par des virgules.</p>
+          <FormInput label="Zone de couverture" value={f.zone_couverture} onChange={(e) => setF({ ...f, zone_couverture: e.target.value })} placeholder="Cotonou, Porto-Novo, Abomey-Calavi..." />
+          <FormTextarea label="Type d'équipements fournis" rows={3} value={f.type_equipements_fournis} onChange={(e) => setF({ ...f, type_equipements_fournis: e.target.value })} placeholder="Matériaux de construction, outillage professionnel..." />
         </div>
 
         <button onClick={save} disabled={saving}
@@ -514,20 +513,25 @@ function PartnerProfilePage({ societe, refetch }: { societe: Partenaire | null; 
 // relister les fichiers déjà envoyés). On garde donc un suivi local des
 // envois de la session, en plus de l'upload réel.
 function PartnerDocsPage() {
-  const [uploaded, setUploaded] = useState<{ name: string; date: string }[]>([]);
+  const [uploaded, setUploaded] = useState<{ name: string; type: string; date: string }[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [typeDocument, setTypeDocument] = useState<"registre_commerce" | "assurance" | "autre">("registre_commerce");
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const TYPES: { val: "registre_commerce" | "assurance" | "autre"; label: string }[] = [
+    { val: "registre_commerce", label: "Registre de commerce" },
+    { val: "assurance", label: "Assurance" },
+    { val: "autre", label: "Autre" },
+  ];
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
     try {
-      const form = new FormData();
-      form.append("document", file);
-      await partenairesApi.addDocument(form);
+      await partenairesApi.addDocument(typeDocument, file);
       toast.success("Document envoyé — en attente de validation par l'équipe BeninArtisan");
-      setUploaded((prev) => [{ name: file.name, date: new Date().toLocaleDateString("fr-FR") }, ...prev]);
+      setUploaded((prev) => [{ name: file.name, type: typeDocument, date: new Date().toLocaleDateString("fr-FR") }, ...prev]);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Erreur lors de l'envoi du document");
     } finally {
@@ -540,15 +544,26 @@ function PartnerDocsPage() {
     <div className="space-y-5 max-w-2xl">
       <div>
         <h1 className="font-display font-black text-2xl text-[#242421]">Documents légaux</h1>
-        <p className="text-sm text-[#5a5a57] mt-0.5">Vos justificatifs doivent être validés par l{"'"}administration BeninArtisan (registre de commerce, assurance...).</p>
+        <p className="text-sm text-[#5a5a57] mt-0.5">Vos justificatifs doivent être validés par l{"'"}administration BeninArtisan.</p>
       </div>
 
-      <div className="bg-white rounded-2xl p-6 shadow-sm">
+      <div className="bg-white rounded-2xl p-6 shadow-sm space-y-4">
+        <div>
+          <label className="text-xs font-semibold text-[#242421] mb-1.5 block">Type de document</label>
+          <div className="flex gap-2">
+            {TYPES.map(({ val, label }) => (
+              <button key={val} onClick={() => setTypeDocument(val)}
+                className={`flex-1 text-xs font-semibold py-2 rounded-lg border transition-all ${typeDocument === val ? "bg-[#242421] text-[#b6f022] border-[#242421]" : "border-[#242421]/15 text-[#5a5a57] hover:bg-[#e9eae5]"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={handleFile} />
         <button onClick={() => fileRef.current?.click()} disabled={uploading}
           className="w-full flex flex-col items-center justify-center gap-2 border-2 border-dashed border-[#242421]/15 hover:border-[#b6f022] rounded-2xl py-10 transition-all disabled:opacity-50">
           {uploading ? <Loader2 className="w-8 h-8 text-[#5a5a57] animate-spin" /> : <Upload className="w-8 h-8 text-[#5a5a57]" />}
-          <p className="font-bold text-[#242421] text-sm">{uploading ? "Envoi en cours..." : "Déposer un document justificatif"}</p>
+          <p className="font-bold text-[#242421] text-sm">{uploading ? "Envoi en cours..." : "Déposer ce document"}</p>
           <p className="text-xs text-[#5a5a57]">PDF, JPG ou PNG</p>
         </button>
       </div>
@@ -560,7 +575,10 @@ function PartnerDocsPage() {
             {uploaded.map((d, i) => (
               <div key={i} className="flex items-center gap-3 px-5 py-3">
                 <FileCheck className="w-4 h-4 text-[#386f21] shrink-0" />
-                <p className="text-sm text-[#242421] font-medium truncate flex-1">{d.name}</p>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-[#242421] font-medium truncate">{d.name}</p>
+                  <p className="text-[10px] text-[#5a5a57]">{TYPES.find((t) => t.val === d.type)?.label}</p>
+                </div>
                 <span className="text-xs text-[#5a5a57] shrink-0">{d.date}</span>
               </div>
             ))}

@@ -2338,9 +2338,9 @@ export function PremiumPaymentModal({ onClose }: { onClose: () => void }) {
     setLoading(true);
     try {
       const res = await abonnementsApi.souscrire(offre, methode);
-      if (res.paiement?.checkout_url) {
+      if (res.checkout_url) {
         toast.success("Redirection vers le paiement...");
-        window.open(res.paiement.checkout_url, "_blank");
+        window.open(res.checkout_url, "_blank");
       } else {
         toast.success("Abonnement souscrit !");
       }

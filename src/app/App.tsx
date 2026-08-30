@@ -2199,7 +2199,7 @@ function ProfilePage({ artisanId, setPage, setClientPage, openModal }: { artisan
                   <EmptyState icon={Star} title="Aucun avis" description={`${currentArtisan.prenom} n'a pas encore reçu d'avis.`} />
                 ) : (
                   reviews.map((r) => (
-                    <div key={r.id} className="bg-white rounded-2xl p-6 shadow-sm border border-[#242421]/5">
+                    <div key={r.id_avis} className="bg-white rounded-2xl p-6 shadow-sm border border-[#242421]/5">
                       <div className="flex items-center gap-3 mb-4">
                         <div className="w-10 h-10 rounded-full bg-[#e9eae5] overflow-hidden shrink-0 flex items-center justify-center">
                           <User className="w-5 h-5 text-[#5a5a57]" />

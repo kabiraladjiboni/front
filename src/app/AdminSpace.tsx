@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Page, inputBase, inputNormal, inputError, FieldError, FormInput, FormTextarea, PrimaryBtn, SimpleModal, Toggle, resolveCategoryIcon, CATEGORY_ICON_OPTIONS } from "./shared";
 import { AppContext } from "./useAppStore";
-import { dashboardApi, adminDemandesApi, artisansApi, adminArtisansApi, categoriesApi, servicesApi, adminPrestationsApi, blogApi, adminAvisApi, adminSupportApi, usersApi, adminApi, adminRolesApi, adminParametresApi, adminJournalApi, adminPaiementsApi, paiementsApi, AdminRole, JournalEntry, Paiement, DashboardAdmin, Demande, Proposition, DevisItem, Mission, PublicArtisan, PublicArtisanProfil, ArtisanCertification, ArtisanRealisation, Category, Prestation, TypeTarification, Parcours, BlogPost, PublicReview, AdminAvis, SupportTicket, ApiError } from "./api";
+import { dashboardApi, adminDemandesApi, artisansApi, adminArtisansApi, categoriesApi, servicesApi, adminPrestationsApi, blogApi, adminAvisApi, adminSupportApi, usersApi, adminApi, adminRolesApi, adminParametresApi, adminJournalApi, adminPaiementsApi, paiementsApi, adminPartenairesApi, AdminRole, JournalEntry, Paiement, Partenaire, StatutValidationPartenaire, DashboardAdmin, Demande, Proposition, DevisItem, Mission, PublicArtisan, PublicArtisanProfil, ArtisanCertification, ArtisanRealisation, Category, Prestation, TypeTarification, Parcours, BlogPost, PublicReview, AdminAvis, SupportTicket, ApiError } from "./api";
 import { LoadingState, EmptyState, ErrorState, ApiWarning, StatusBadge, relativeTime, useFetch } from "./ui-components";
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1272,11 +1272,11 @@ function AdminReviewsPage() {
   const [filter, setFilter] = useState("all");
   const [moderating, setModerating] = useState<string | null>(null);
 
-  const { data: avisRes, loading, error, refetch } = useFetch(
-    () => adminAvisApi.list(filter !== "all" ? { statut: filter } : {}),
-    [filter]
-  );
-  const reviews: AdminAvis[] = avisRes?.data ?? [];
+  // GET /admin/avis ne documente aucun paramètre de filtre — on récupère tout
+  // et on filtre côté client.
+  const { data: avisRes, loading, error, refetch } = useFetch(() => adminAvisApi.list(), []);
+  const allReviews: AdminAvis[] = avisRes?.data ?? [];
+  const reviews = filter === "all" ? allReviews : allReviews.filter((r) => r.statut_moderation === filter);
 
   const doAction = async (id: string, statut_moderation: "publie" | "masque") => {
     setModerating(id);
@@ -1820,11 +1820,10 @@ function AdminProfilePage() {
 // 11. PARAMÈTRES SYSTÈME
 function AdminSettingsPage() {
   const [settingsTab, setSettingsTab] = useState("platform");
-  const { data: paramRes, loading, error, refetch } = useFetch(() => adminParametresApi.get(), []);
-  const remote = paramRes?.data ?? null;
+  const { data: remote, loading, error, refetch } = useFetch(() => adminParametresApi.get(), []);
 
   const [pf, setPf] = useState({ nom_plateforme: "", slogan: "", email_contact: "" });
-  const [methods, setMethods] = useState<Record<"mtn" | "moov" | "carte", boolean>>({ mtn: false, moov: false, carte: false });
+  const [methods, setMethods] = useState({ paiement_mobile_active: false, paiement_carte_active: false });
   const [notif, setNotif] = useState({ notifications_email: true, notifications_push: true, notifications_sms: true });
   const [twoFA, setTwoFA] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1833,16 +1832,15 @@ function AdminSettingsPage() {
     if (!remote) return;
     setPf({ nom_plateforme: remote.nom_plateforme ?? "", slogan: remote.slogan ?? "", email_contact: remote.email_contact ?? "" });
     setMethods({
-      mtn: remote.moyens_paiement_actifs?.includes("mtn") ?? false,
-      moov: remote.moyens_paiement_actifs?.includes("moov") ?? false,
-      carte: remote.moyens_paiement_actifs?.includes("carte") ?? false,
+      paiement_mobile_active: remote.paiement_mobile_active ?? false,
+      paiement_carte_active: remote.paiement_carte_active ?? false,
     });
     setNotif({
       notifications_email: remote.notifications_email ?? true,
       notifications_push: remote.notifications_push ?? true,
       notifications_sms: remote.notifications_sms ?? true,
     });
-    setTwoFA(remote.activation_2fa ?? false);
+    setTwoFA(remote.double_auth_active ?? false);
   }, [remote]);
 
   const tabs = [
@@ -1852,8 +1850,8 @@ function AdminSettingsPage() {
     { id: "security", label: "Sécurité" },
   ];
 
-  // PUT /admin/parametres sauvegarde la configuration complète — on envoie
-  // donc toujours l'objet entier, quel que soit l'onglet actif.
+  // PUT /admin/parametres — les champs non fournis conservent leur valeur
+  // actuelle, mais on envoie toujours l'objet complet par simplicité.
   const save = async () => {
     setSaving(true);
     try {
@@ -1861,11 +1859,12 @@ function AdminSettingsPage() {
         nom_plateforme: pf.nom_plateforme,
         slogan: pf.slogan,
         email_contact: pf.email_contact,
-        moyens_paiement_actifs: (Object.keys(methods) as Array<keyof typeof methods>).filter((k) => methods[k]),
+        paiement_mobile_active: methods.paiement_mobile_active,
+        paiement_carte_active: methods.paiement_carte_active,
         notifications_email: notif.notifications_email,
         notifications_push: notif.notifications_push,
         notifications_sms: notif.notifications_sms,
-        activation_2fa: twoFA,
+        double_auth_active: twoFA,
       });
       toast.success("Paramètres enregistrés");
       refetch();
@@ -1909,12 +1908,14 @@ function AdminSettingsPage() {
           {settingsTab === "payments" && (
             <div className="bg-white rounded-xl p-5 shadow-sm border border-[#242421]/5 space-y-4">
               <h2 className="font-bold text-[#242421] text-sm">Méthodes de paiement</h2>
-              {([["mtn", "MTN MoMo"], ["moov", "Moov Money"], ["carte", "Carte bancaire"]] as const).map(([key, label]) => (
-                <div key={key} className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
-                  <div><p className="font-semibold text-[#242421] text-sm">{label}</p><p className="text-xs text-[#5a5a57] mt-0.5">Méthode de paiement {methods[key] ? "active" : "inactive"}</p></div>
-                  <Toggle checked={methods[key]} onChange={() => setMethods({ ...methods, [key]: !methods[key] })} label="" />
-                </div>
-              ))}
+              <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
+                <div><p className="font-semibold text-[#242421] text-sm">Paiement mobile (MTN / Moov)</p><p className="text-xs text-[#5a5a57] mt-0.5">{methods.paiement_mobile_active ? "Actif" : "Inactif"}</p></div>
+                <Toggle checked={methods.paiement_mobile_active} onChange={() => setMethods({ ...methods, paiement_mobile_active: !methods.paiement_mobile_active })} label="" />
+              </div>
+              <div className="flex items-center justify-between p-3.5 bg-[#f8f9f4] rounded-xl">
+                <div><p className="font-semibold text-[#242421] text-sm">Carte bancaire</p><p className="text-xs text-[#5a5a57] mt-0.5">{methods.paiement_carte_active ? "Actif" : "Inactif"}</p></div>
+                <Toggle checked={methods.paiement_carte_active} onChange={() => setMethods({ ...methods, paiement_carte_active: !methods.paiement_carte_active })} label="" />
+              </div>
               <button onClick={save} disabled={saving} className="bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-6 py-2.5 rounded-xl text-sm transition-all disabled:opacity-50 flex items-center gap-2">
                 {saving && <Loader2 className="w-4 h-4 animate-spin" />}Enregistrer
               </button>
@@ -1965,75 +1966,99 @@ function AdminSettingsPage() {
 
 // 11. PARTENAIRES
 function AdminPartnersPage() {
-  const [tab, setTab] = useState("all");
-  const [partners, setPartners] = useState(A_PARTNERS);
-  const [detail, setDetail] = useState<typeof A_PARTNERS[0] | null>(null);
+  const [tab, setTab] = useState<"all" | StatutValidationPartenaire>("all");
+  const [detail, setDetail] = useState<Partenaire | null>(null);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
 
-  const filtered = tab === "all" ? partners : partners.filter((p) => p.status === tab);
+  const { data: partnersRes, loading, error, refetch } = useFetch(
+    () => adminPartenairesApi.list(tab !== "all" ? tab : undefined), [tab]
+  );
+  const partners: Partenaire[] = partnersRes?.data ?? [];
 
-  const doAction = (id: number, action: "valide" | "refuse") => {
-    setPartners((prev) => prev.map((p) => p.id === id ? { ...p, status: action } : p));
-    if (action === "valide") toast.success("Partenaire validé");
-    else toast.error("Partenaire refusé");
+  const statutBadge: Record<StatutValidationPartenaire, [string, string]> = {
+    en_attente: ["En attente", "bg-yellow-100 text-yellow-800"],
+    validee: ["Validé", "bg-[#b6f022]/20 text-[#386f21]"],
+    rejetee: ["Rejeté", "bg-red-50 text-red-600"],
+  };
+
+  const doAction = async (id: string, statut: "validee" | "rejetee") => {
+    setActionLoading(id);
+    try {
+      await adminPartenairesApi.updateStatus(id, statut);
+      toast.success(statut === "validee" ? "Partenaire validé" : "Partenaire rejeté");
+      refetch();
+      setDetail(null);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Erreur lors de la mise à jour");
+    } finally { setActionLoading(null); }
   };
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="font-display font-black text-xl text-[#242421]">Sociétés Partenaires</h1>
-        <button className="text-xs bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-2 rounded-lg flex items-center gap-1.5"><Plus className="w-3.5 h-3.5" />Ajouter</button>
+        <button onClick={() => refetch()} className="text-xs text-[#386e69] font-semibold hover:underline flex items-center gap-1"><RefreshCw className="w-3 h-3" />Actualiser</button>
       </div>
       <div className="flex gap-2 flex-wrap">
-        {[{ id: "all", label: "Tous" }, { id: "en_attente", label: "En attente" }, { id: "valide", label: "Validés" }].map((t) => (
-          <button key={t.id} onClick={() => setTab(t.id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${tab === t.id ? "bg-[#242421] text-[#b6f022]" : "bg-white text-[#5a5a57] hover:bg-[#e9eae5]"}`}>
-            {t.label}
+        {([["all", "Tous"], ["en_attente", "En attente"], ["validee", "Validés"], ["rejetee", "Rejetés"]] as const).map(([id, label]) => (
+          <button key={id} onClick={() => setTab(id)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${tab === id ? "bg-[#242421] text-[#b6f022]" : "bg-white text-[#5a5a57] hover:bg-[#e9eae5]"}`}>
+            {label}
           </button>
         ))}
       </div>
-      <ATable headers={["Société", "Contact", "Email", "Ville", "Types", "Depuis", "Commandes", "Statut", "Actions"]}>
-        {filtered.map((p) => (
-          <ATR key={p.id}>
-            <ATD><button onClick={() => setDetail(p)} className="font-semibold text-[#242421] hover:text-[#386e69] transition-colors">{p.name}</button></ATD>
-            <ATD><span className="text-xs">{p.contact}</span></ATD>
-            <ATD mono>{p.email}</ATD>
-            <ATD><span className="text-xs text-[#5a5a57]">{p.city}</span></ATD>
-            <ATD><div className="flex flex-wrap gap-1">{p.types.map((t) => <span key={t} className="text-[10px] bg-[#e9eae5] text-[#5a5a57] px-1.5 py-0.5 rounded font-medium">{t}</span>)}</div></ATD>
-            <ATD><span className="text-xs text-[#5a5a57]">{p.since}</span></ATD>
-            <ATD><span className="font-bold text-sm">{p.orders}</span></ATD>
-            <ATD><ABadge s={p.status} map={A_PARTNER_STATUS} /></ATD>
-            <ATD>
-              <div className="flex gap-1 flex-wrap">
-                {p.status === "en_attente" && <>
-                  <button onClick={() => doAction(p.id, "valide")} className="text-xs bg-[#b6f022]/20 hover:bg-[#b6f022]/40 text-[#386f21] font-bold px-2 py-1 rounded transition-colors">Valider</button>
-                  <button onClick={() => doAction(p.id, "refuse")} className="text-xs bg-red-50 hover:bg-red-100 text-red-600 font-semibold px-2 py-1 rounded transition-colors">Refuser</button>
-                </>}
-                <button onClick={() => setDetail(p)} className="text-xs text-[#386e69] hover:underline font-semibold px-1">Voir</button>
-              </div>
-            </ATD>
-          </ATR>
-        ))}
-      </ATable>
+
+      {loading && <LoadingState label="Chargement des sociétés partenaires..." />}
+      {error && !loading && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger les partenaires" />}
+
+      {!loading && !error && partners.length === 0 && <EmptyState label="Aucune société partenaire" />}
+
+      {!loading && !error && partners.length > 0 && (
+        <ATable headers={["Société", "Contact", "Zone de couverture", "Type d'équipements", "Statut", "Actions"]}>
+          {partners.map((p) => (
+            <ATR key={p.id}>
+              <ATD><button onClick={() => setDetail(p)} className="font-semibold text-[#242421] hover:text-[#386e69] transition-colors">{p.raison_sociale}</button></ATD>
+              <ATD><span className="text-xs">{p.email || "—"}{p.telephone ? ` · ${p.telephone}` : ""}</span></ATD>
+              <ATD><span className="text-xs text-[#5a5a57]">{p.zone_couverture || "—"}</span></ATD>
+              <ATD><span className="text-xs text-[#5a5a57] truncate max-w-[180px] block">{p.type_equipements_fournis || "—"}</span></ATD>
+              <ATD><span className={`inline-flex px-2.5 py-1 rounded-full text-[10px] font-bold ${statutBadge[p.statut_validation][1]}`}>{statutBadge[p.statut_validation][0]}</span></ATD>
+              <ATD>
+                <div className="flex gap-1 flex-wrap">
+                  {p.statut_validation === "en_attente" && <>
+                    <button onClick={() => doAction(p.id, "validee")} disabled={actionLoading !== null} className="text-xs bg-[#b6f022]/20 hover:bg-[#b6f022]/40 text-[#386f21] font-bold px-2 py-1 rounded transition-colors disabled:opacity-50">
+                      {actionLoading === p.id ? <Loader2 className="w-3 h-3 animate-spin inline" /> : "Valider"}
+                    </button>
+                    <button onClick={() => doAction(p.id, "rejetee")} disabled={actionLoading !== null} className="text-xs bg-red-50 hover:bg-red-100 text-red-600 font-semibold px-2 py-1 rounded transition-colors disabled:opacity-50">Refuser</button>
+                  </>}
+                  <button onClick={() => setDetail(p)} className="text-xs text-[#386e69] hover:underline font-semibold px-1">Voir</button>
+                </div>
+              </ATD>
+            </ATR>
+          ))}
+        </ATable>
+      )}
 
       {detail && (
-        <SimpleModal title={`Partenaire — ${detail.name}`} onClose={() => setDetail(null)} wide>
+        <SimpleModal title={`Partenaire — ${detail.raison_sociale}`} onClose={() => setDetail(null)} wide>
           <div className="px-6 pb-6 pt-4 space-y-4">
             <div className="grid grid-cols-2 gap-3 text-sm">
-              {[["Contact", detail.contact], ["Email", detail.email], ["Ville", detail.city], ["Depuis", detail.since], ["Commandes", detail.orders], ["Documents", detail.docs ? "Fournis" : "Manquants"]].map(([l, v]) => (
+              {[["Email", detail.email || "—"], ["Téléphone", detail.telephone || "—"], ["Zone de couverture", detail.zone_couverture || "—"], ["Statut", statutBadge[detail.statut_validation][0]]].map(([l, v]) => (
                 <div key={l as string} className="bg-[#f8f9f4] rounded-lg p-3">
                   <p className="text-xs text-[#5a5a57]">{l as string}</p>
                   <p className="font-semibold text-[#242421] mt-0.5">{String(v)}</p>
                 </div>
               ))}
             </div>
-            <div>
-              <p className="text-xs font-bold text-[#5a5a57] uppercase tracking-wider mb-2">Types de matériaux</p>
-              <div className="flex flex-wrap gap-2">{detail.types.map((t) => <span key={t} className="bg-[#e9eae5] text-[#242421] text-xs font-semibold px-2.5 py-1 rounded-full">{t}</span>)}</div>
-            </div>
+            {detail.type_equipements_fournis && (
+              <div>
+                <p className="text-xs font-bold text-[#5a5a57] uppercase tracking-wider mb-2">Types d{"'"}équipements fournis</p>
+                <p className="text-sm text-[#242421] bg-[#f8f9f4] rounded-lg p-3">{detail.type_equipements_fournis}</p>
+              </div>
+            )}
             <div className="flex gap-2 pt-2">
-              {detail.status === "en_attente" && <>
-                <button onClick={() => { doAction(detail.id, "valide"); setDetail(null); }} className="flex-1 bg-[#b6f022] text-[#242421] font-bold py-2.5 rounded-xl text-sm">Valider</button>
-                <button onClick={() => { doAction(detail.id, "refuse"); setDetail(null); }} className="flex-1 bg-red-500 text-white font-bold py-2.5 rounded-xl text-sm">Refuser</button>
+              {detail.statut_validation === "en_attente" && <>
+                <button onClick={() => doAction(detail.id, "validee")} disabled={actionLoading !== null} className="flex-1 bg-[#b6f022] text-[#242421] font-bold py-2.5 rounded-xl text-sm disabled:opacity-50">Valider</button>
+                <button onClick={() => doAction(detail.id, "rejetee")} disabled={actionLoading !== null} className="flex-1 bg-red-500 text-white font-bold py-2.5 rounded-xl text-sm disabled:opacity-50">Refuser</button>
               </>}
               <button onClick={() => setDetail(null)} className="flex-1 border border-[#242421]/15 text-[#242421] font-medium py-2.5 rounded-xl text-sm">Fermer</button>
             </div>
