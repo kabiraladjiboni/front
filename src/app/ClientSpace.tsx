@@ -5,7 +5,7 @@ import {
   Star, Clock, ChevronRight, ChevronLeft,
   Menu, X, Wrench, BadgeCheck, MessageSquare, Heart,
   CheckCircle,
-  Loader2,
+  Loader2, Camera,
   LayoutDashboard, User, LifeBuoy, LogOut, Bell, Send, Paperclip,
   RefreshCw, Plus, Eye, ChevronUp, Package,
   Wallet, Tag,
@@ -17,7 +17,7 @@ import {
 
 import {
   Page, ClientPage, OpenModal,
-  inputNormal, FormInput, Toggle,
+  inputNormal, FormInput, Toggle, SimpleModal,
 } from "./shared";
 import { AppContext } from "./useAppStore";
 import {
@@ -1200,7 +1200,7 @@ function ClientFavoritesPage({ openModal }: { openModal: OpenModal }) {
 // 7. PROFIL CLIENT
 function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
   const store = useContext(AppContext);
-  const { data: meRes, loading: meLoading } = useFetch(() => usersApi.me(), []);
+  const { data: meRes, loading: meLoading, refetch: refetchMe } = useFetch(() => usersApi.me(), []);
   const me = meRes?.data ?? store?.currentUser ?? null;
 
   const [f, setF] = useState({ nom: "", prenom: "", ville: "" });
@@ -1226,6 +1226,8 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
     try {
       await usersApi.updateMe(f);
       toast.success("Profil mis à jour !");
+      await refetchMe();
+      await store?.refreshUser?.();
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Erreur lors de la sauvegarde";
       toast.error(msg);
@@ -1239,6 +1241,8 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
     try {
       await usersApi.uploadAvatar(file);
       toast.success("Photo de profil mise à jour !");
+      await refetchMe();
+      await store?.refreshUser?.();
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Erreur lors de l'envoi de la photo";
       toast.error(msg);
@@ -1265,6 +1269,7 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
 
   // PUT /users/me/email puis PUT /users/me/email/confirmer — changement
   // d'email en 2 étapes (code à 6 chiffres envoyé à la nouvelle adresse).
+  const [editOpen, setEditOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const [newEmail, setNewEmail] = useState("");
   const [emailStep, setEmailStep] = useState<"ask" | "confirm">("ask");
@@ -1307,56 +1312,78 @@ function ClientProfilePage({ openModal }: { openModal: OpenModal }) {
         <p className="text-[#5a5a57] text-sm mt-0.5">Gérez vos informations personnelles et préférences</p>
       </motion.div>
 
-      {/* Avatar */}
+      {/* Avatar + résumé — lecture seule, édition via la modale ci-dessous */}
       <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5">
-        <div className="flex items-center gap-5">
-          <div className="relative">
-            <div className="w-20 h-20 rounded-2xl overflow-hidden bg-[#e9eae5] flex items-center justify-center">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div className="flex items-center gap-5">
+            <div className="w-20 h-20 rounded-2xl overflow-hidden bg-[#e9eae5] flex items-center justify-center shrink-0">
               {me?.photo
                 ? <img src={me.photo} alt="" className="w-full h-full object-cover" />
                 : <User className="w-8 h-8 text-[#5a5a57]" />}
             </div>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={avatarUploading}
-              className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#242421] text-white flex items-center justify-center shadow-sm disabled:opacity-50"
-              title="Changer la photo">
-              {avatarUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <User className="w-3.5 h-3.5" />}
-            </button>
-            <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={onAvatarSelected} />
+            <div>
+              <p className="font-display font-bold text-xl text-[#242421]">
+                {me ? `${me.prenom} ${me.nom}` : "—"}
+              </p>
+              <p className="text-[#5a5a57] text-sm">Client · Membre depuis {joinedYear}</p>
+              {(me as Record<string, unknown>)?.ville ? (
+                <p className="text-[#5a5a57] text-xs mt-0.5 flex items-center gap-1"><MapPin className="w-3 h-3" />{(me as Record<string, unknown>).ville as string}</p>
+              ) : null}
+              {me?.email_verified_at && (
+                <span className="inline-flex items-center gap-1 mt-1.5 text-xs bg-[#b6f022]/20 text-[#386f21] font-semibold px-2.5 py-1 rounded-full">
+                  <BadgeCheck className="w-3 h-3" /> Vérifié
+                </span>
+              )}
+            </div>
           </div>
-          <div>
-            <p className="font-display font-bold text-xl text-[#242421]">
-              {me ? `${me.prenom} ${me.nom}` : "—"}
-            </p>
-            <p className="text-[#5a5a57] text-sm">Client · Membre depuis {joinedYear}</p>
-            {me?.email_verified_at && (
-              <span className="inline-flex items-center gap-1 mt-1 text-xs bg-[#b6f022]/20 text-[#386f21] font-semibold px-2.5 py-1 rounded-full">
-                <BadgeCheck className="w-3 h-3" /> Vérifié
-              </span>
-            )}
-          </div>
+          <button onClick={() => setEditOpen(true)}
+            className="bg-[#242421] hover:bg-[#242421]/90 text-white font-bold px-4 py-2.5 rounded-xl text-sm transition-all flex items-center gap-2 shrink-0">
+            <Camera className="w-4 h-4" /> Modifier le profil
+          </button>
         </div>
       </div>
 
-      {/* Personal info — éditable via PUT /users/me (l'email n'est jamais modifiable ici) */}
-      <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-bold text-[#242421] text-sm">Informations personnelles</h2>
-          <button
-            onClick={saveProfile}
-            disabled={profileSaving || !dirty}
-            className="text-xs bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold px-3 py-1.5 rounded-full disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5">
-            {profileSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-            Enregistrer
-          </button>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <FormInput label="Prénom" value={f.prenom} onChange={(e) => setF({ ...f, prenom: e.target.value })} />
-          <FormInput label="Nom" value={f.nom} onChange={(e) => setF({ ...f, nom: e.target.value })} />
-          <FormInput label="Ville" value={f.ville} onChange={(e) => setF({ ...f, ville: e.target.value })} placeholder="Non renseignée" />
-        </div>
-      </div>
+      {editOpen && (
+        <SimpleModal title="Modifier le profil" onClose={() => setEditOpen(false)}>
+          <div className="px-6 pb-6 pt-4 space-y-5">
+            <div className="flex items-center gap-4">
+              <div className="relative">
+                <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#e9eae5] flex items-center justify-center">
+                  {me?.photo
+                    ? <img src={me.photo} alt="" className="w-full h-full object-cover" />
+                    : <User className="w-7 h-7 text-[#5a5a57]" />}
+                </div>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={avatarUploading}
+                  className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#242421] text-white flex items-center justify-center shadow-sm disabled:opacity-50">
+                  {avatarUploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3" />}
+                </button>
+                <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={onAvatarSelected} />
+              </div>
+              <button onClick={() => fileInputRef.current?.click()} disabled={avatarUploading} className="text-xs font-semibold text-[#386e69] hover:underline disabled:opacity-50">
+                {avatarUploading ? "Envoi en cours..." : "Changer la photo"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <FormInput label="Prénom" value={f.prenom} onChange={(e) => setF({ ...f, prenom: e.target.value })} />
+              <FormInput label="Nom" value={f.nom} onChange={(e) => setF({ ...f, nom: e.target.value })} />
+              <FormInput label="Ville" value={f.ville} onChange={(e) => setF({ ...f, ville: e.target.value })} placeholder="Non renseignée" />
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button onClick={() => setEditOpen(false)} className="flex-1 border border-[#242421]/15 text-[#242421] font-medium py-2.5 rounded-xl text-sm">Annuler</button>
+              <button
+                onClick={async () => { await saveProfile(); setEditOpen(false); }}
+                disabled={profileSaving || !dirty}
+                className="flex-1 bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold py-2.5 rounded-xl text-sm disabled:opacity-40 flex items-center justify-center gap-2">
+                {profileSaving && <Loader2 className="w-4 h-4 animate-spin" />} Enregistrer
+              </button>
+            </div>
+          </div>
+        </SimpleModal>
+      )}
 
       {/* Email change — PUT /users/me/email puis /users/me/email/confirmer */}
       <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#242421]/5">

@@ -608,8 +608,8 @@ function ArtisanDetailModal({ artisan, onClose, onStatusChange }: { artisan: Pub
                   </div>
                   <div>
                     <p className="font-bold text-[#242421]">{artisan.prenom} {artisan.nom}</p>
-                    <p className="text-xs text-[#5a5a57]">{artisan.ville ?? "Ville inconnue"} · {artisan.annees_experience ? `${artisan.annees_experience} ans d'exp.` : "Expérience n/c"}</p>
-                    {artisan.note_moyenne != null && <span className="text-xs flex items-center gap-1 mt-1 text-[#5a5a57]"><Star className="w-3 h-3 fill-[#e2e221] text-[#e2e221]" />{parseFloat(String(artisan.note_moyenne)).toFixed(1)} · {artisan.nombre_travaux_realises ?? 0} missions</span>}
+                    <p className="text-xs text-[#5a5a57]">{(profile?.ville ?? artisan.ville) ?? "Ville inconnue"} · {(profile?.annees_experience ?? artisan.annees_experience) ? `${profile?.annees_experience ?? artisan.annees_experience} ans d'exp.` : "Expérience n/c"}</p>
+                    {(profile?.note_moyenne ?? artisan.note_moyenne) != null && <span className="text-xs flex items-center gap-1 mt-1 text-[#5a5a57]"><Star className="w-3 h-3 fill-[#e2e221] text-[#e2e221]" />{parseFloat(String(profile?.note_moyenne ?? artisan.note_moyenne)).toFixed(1)} · {profile?.nombre_travaux_realises ?? artisan.nombre_travaux_realises ?? 0} missions</span>}
                     {profile?.statut_verification && (
                       <span className={`inline-block mt-1 text-xs font-bold px-2 py-0.5 rounded-full ${profile.statut_verification === "verifie" ? "bg-[#b6f022]/20 text-[#386f21]" : "bg-[#242421]/8 text-[#5a5a57]"}`}>
                         {profile.statut_verification === "verifie" ? "Vérifié" : profile.statut_verification === "rejete" ? "Rejeté" : "En attente"}
@@ -617,10 +617,33 @@ function ArtisanDetailModal({ artisan, onClose, onStatusChange }: { artisan: Pub
                     )}
                   </div>
                 </div>
-                {artisan.biographie && <p className="text-sm text-[#5a5a57] bg-[#f8f9f4] rounded-xl p-3">{artisan.biographie}</p>}
-                {(artisan.categories ?? []).length > 0 && (
+
+                {/* Coordonnées — issues du profil détaillé (souvent absentes de la liste) */}
+                <div className="grid grid-cols-2 gap-2">
+                  {(profile?.telephone) && (
+                    <div className="bg-[#f8f9f4] rounded-lg p-2.5">
+                      <p className="text-[10px] text-[#5a5a57] font-semibold uppercase tracking-wide">Téléphone</p>
+                      <p className="text-sm text-[#242421] font-medium mt-0.5">{profile.telephone}</p>
+                    </div>
+                  )}
+                  {(profile?.adresse) && (
+                    <div className="bg-[#f8f9f4] rounded-lg p-2.5">
+                      <p className="text-[10px] text-[#5a5a57] font-semibold uppercase tracking-wide">Adresse</p>
+                      <p className="text-sm text-[#242421] font-medium mt-0.5">{profile.adresse}</p>
+                    </div>
+                  )}
+                  {(profile?.zone_intervention) && (
+                    <div className="bg-[#f8f9f4] rounded-lg p-2.5 col-span-2">
+                      <p className="text-[10px] text-[#5a5a57] font-semibold uppercase tracking-wide">Zone d{"'"}intervention</p>
+                      <p className="text-sm text-[#242421] font-medium mt-0.5">{profile.zone_intervention}</p>
+                    </div>
+                  )}
+                </div>
+
+                {(profile?.biographie ?? artisan.biographie) && <p className="text-sm text-[#5a5a57] bg-[#f8f9f4] rounded-xl p-3">{profile?.biographie ?? artisan.biographie}</p>}
+                {((profile?.categories ?? artisan.categories) ?? []).length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
-                    {(artisan.categories ?? []).map((c) => <span key={c.id} className="text-xs bg-[#386e69]/10 text-[#386e69] font-semibold px-2.5 py-1 rounded-full">{c.nom}</span>)}
+                    {((profile?.categories ?? artisan.categories) ?? []).map((c) => <span key={c.id} className="text-xs bg-[#386e69]/10 text-[#386e69] font-semibold px-2.5 py-1 rounded-full">{c.nom}</span>)}
                   </div>
                 )}
                 <div className="flex gap-2 pt-1">
@@ -806,6 +829,35 @@ function AdminPropositionsModal({ demande, onClose }: { demande: Demande; onClos
   const propositions: Proposition[] = propRes?.data ?? [];
   const [deleting, setDeleting] = useState<string | null>(null);
 
+  // Recherche d'artisans à proposer — GET /artisans, filtré par la catégorie
+  // de la demande quand elle est connue, sinon liste complète.
+  const { data: artisansRes, loading: artisansLoading } = useFetch(
+    () => artisansApi.list(demande.id_categorie ? { categorie_id: demande.id_categorie } : undefined), [demande.id_categorie]
+  );
+  const allArtisans: PublicArtisan[] = artisansRes?.data ?? [];
+  const [search, setSearch] = useState("");
+  const [adding, setAdding] = useState<string | null>(null);
+  const [showPicker, setShowPicker] = useState(false);
+
+  const alreadyProposedIds = new Set(propositions.map((p) => p.id_artisan));
+  const filteredArtisans = allArtisans.filter((a) =>
+    !alreadyProposedIds.has(a.id) &&
+    (search === "" || `${a.prenom} ${a.nom}`.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  // POST /admin/demandes/{id}/propositions — l'admin propose un artisan pour cette demande.
+  const proposeArtisan = async (artisanId: string) => {
+    setAdding(artisanId);
+    try {
+      await adminDemandesApi.addProposition(demande.id_demande, artisanId);
+      toast.success("Artisan proposé !");
+      refetch();
+      setSearch("");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Impossible de proposer cet artisan");
+    } finally { setAdding(null); }
+  };
+
   const deleteProposition = async (propId: string) => {
     setDeleting(propId);
     try {
@@ -821,9 +873,10 @@ function AdminPropositionsModal({ demande, onClose }: { demande: Demande; onClos
   };
 
   return (
-    <SimpleModal title="Propositions" onClose={onClose}>
+    <SimpleModal title="Propositions" onClose={onClose} wide>
       <div className="px-6 pb-6 pt-4 space-y-3">
         <p className="text-xs text-[#5a5a57]">Demande : <span className="font-mono">{demande.id_demande.slice(0, 8)}</span> · {demande.categorie?.nom ?? "–"}</p>
+
         {loading && <LoadingState label="Chargement..." />}
         {error && <ApiWarning error={error} onRetry={refetch} label="Impossible de charger" />}
         {!loading && propositions.length === 0 && (
@@ -846,6 +899,40 @@ function AdminPropositionsModal({ demande, onClose }: { demande: Demande; onClos
             </button>
           </div>
         ))}
+
+        {/* Proposer un artisan — POST /admin/demandes/{id}/propositions */}
+        <div className="pt-2 border-t border-[#e9eae5]">
+          {!showPicker ? (
+            <button onClick={() => setShowPicker(true)} className="w-full flex items-center justify-center gap-2 bg-[#b6f022] hover:bg-[#aadf3a] text-[#242421] font-bold py-2.5 rounded-xl text-sm transition-all">
+              <Plus className="w-4 h-4" /> Proposer un artisan
+            </button>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 bg-white border border-[#242421]/10 rounded-lg px-3 py-1.5">
+                <Search className="w-3.5 h-3.5 text-[#5a5a57]" />
+                <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Rechercher un artisan..." className="bg-transparent text-xs text-[#242421] outline-none flex-1" />
+              </div>
+              <div className="max-h-56 overflow-y-auto space-y-1.5">
+                {artisansLoading && <Loader2 className="w-4 h-4 animate-spin text-[#5a5a57] mx-auto my-3" />}
+                {!artisansLoading && filteredArtisans.length === 0 && <p className="text-xs text-[#5a5a57] text-center py-3">Aucun artisan disponible</p>}
+                {filteredArtisans.map((a) => (
+                  <div key={a.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-[#f8f9f4]">
+                    <div className="w-7 h-7 rounded-lg bg-[#e9eae5] flex items-center justify-center shrink-0"><User className="w-3.5 h-3.5 text-[#5a5a57]" /></div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-[#242421] text-xs truncate">{a.prenom} {a.nom}</p>
+                      <p className="text-[#5a5a57] text-[10px]">{a.ville || "Ville n/c"} · ⭐ {a.note_moyenne ?? "–"}</p>
+                    </div>
+                    <button onClick={() => proposeArtisan(a.id)} disabled={adding !== null}
+                      className="text-xs font-bold bg-[#242421] text-white px-2.5 py-1.5 rounded-lg disabled:opacity-50 shrink-0">
+                      {adding === a.id ? <Loader2 className="w-3 h-3 animate-spin" /> : "Proposer"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => setShowPicker(false)} className="text-xs font-semibold text-[#5a5a57] hover:underline">Annuler</button>
+            </div>
+          )}
+        </div>
       </div>
     </SimpleModal>
   );
